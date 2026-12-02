@@ -1,0 +1,113 @@
+#!/bin/bash
+# E2E: 模拟器收到短信 -> KSU Root 守护进程 POST 到抓包服务器。
+#
+# 在 GitHub Runner 宿主机上跑（android-emulator-runner 的 script），不是在模拟器里跑。
+# 守护进程按生产方式拉起：service.sh 里那条 app_process 命令原样照抄。
+# 抓包服务器只记 POST，不碰真实服务端；daemon.conf 里的 Webhook 是
+# http://10.0.2.2:<端口>/sms（模拟器访问宿主机的固定地址）。
+set -u
+exec > >(tee /tmp/e2e-script.log) 2>&1
+
+PORT=18080
+CAPTURE_LOG=/tmp/e2e-capture.log
+DAEMON_LOG=/tmp/e2e-daemon.log
+SERVER_PID=""
+FAIL=0
+
+fail() { echo "E2E FAIL: $*"; FAIL=1;}
+
+finish() {
+echo "=== pulling daemon.log ==="
+adb pull /data/adb/smsforwarder-ksu/daemon.log "$DAEMON_LOG" 2>/dev/null || echo "(daemon.log not found)"
+if [ -f "$DAEMON_LOG"]; then
+echo "--- daemon trigger mode (WatchService vs polling fallback) ---"
+grep -E "WatchService|watching" "$DAEMON_LOG" || echo "(no WatchService line in log)"
+echo "--- daemon.log tail ---"
+tail -n 30 "$DAEMON_LOG"
+fi
+[ -n "$SERVER_PID"] && kill "$SERVER_PID" 2>/dev/null || true
+if [ "$FAIL" -eq 0]; then echo "E2E RESULT: PASS"; else echo "E2E RESULT: FAIL"; fi
+exit "$FAIL"
+}
+trap finish EXIT
+
+daemon_alive() {
+local pid
+pid=$(adb shell cat /data/adb/smsforwarder-ksu/daemon.pid 2>/dev/null | tr -d '\r' | tr -d ' ')
+[ -n "$pid"] && adb shell "[ -d /proc/$pid]" 2>/dev/null
+}
+
+wait_for_log() { # $1=pattern $2=timeout_sec
+local pattern="$1" timeout="$2" waited=0
+while [ "$waited" -lt "$timeout"]; do
+if adb shell cat /data/adb/smsforwarder-ksu/daemon.log 2>/dev/null | grep -q "$pattern"; then
+return 0
+fi
+sleep 2
+waited=$((waited + 2))
+done
+return 1
+}
+
+echo "=== 1. start capture server on:$PORT ==="
+rm -f "$CAPTURE_LOG"
+python3 e2e/capture_server.py "$PORT" "$CAPTURE_LOG" &
+SERVER_PID=$!
+for i in $(seq 1 15); do
+curl -fsS "http://127.0.0.1:$PORT/__ping" >/dev/null 2>&1 && break
+sleep 1
+done
+curl -fsS "http://127.0.0.1:$PORT/__ping" >/dev/null || { fail "capture server did not start"; exit 1;}
+echo "capture server up (pid $SERVER_PID)"
+
+echo "=== 2. emulator root + push daemon files ==="
+adb root
+adb wait-for-device
+adb shell "mkdir -p /data/adb/modules/smsforwarder-daemon /data/adb/smsforwarder-ksu"
+adb push /tmp/e2e/daemon.dex /data/adb/modules/smsforwarder-daemon/daemon.dex || { fail "push daemon.dex"; exit 1;}
+cat > /tmp/e2e-daemon.conf <<EOF
+webhook_url=http://10.0.2.2:$PORT/sms
+method=POST
+device_mark=e2e-test
+poll_sec=10
+EOF
+adb push /tmp/e2e-daemon.conf /data/adb/smsforwarder-ksu/daemon.conf || { fail "push daemon.conf"; exit 1;}
+adb shell "chmod 755 /data/adb/modules/smsforwarder-daemon/daemon.dex; chmod 600 /data/adb/smsforwarder-ksu/daemon.conf"
+
+echo "=== 3. start daemon via service.sh (production command) ==="
+adb shell "sh /data/adb/modules/smsforwarder-daemon/service.sh"
+sleep 3
+if ! daemon_alive; then
+echo "daemon not alive after service.sh, retrying detached with setsid"
+adb shell "setsid sh /data/adb/modules/smsforwarder-daemon/service.sh >/dev/null 2>&1 < /dev/null &"
+sleep 3
+fi
+daemon_alive || { fail "daemon did not stay alive"; exit 1;}
+echo "daemon alive: pid=$(adb shell cat /data/adb/smsforwarder-ksu/daemon.pid | tr -d '\r')"
+wait_for_log "daemon started" 60 || { fail "daemon.log has no 'daemon started'"; exit 1;}
+echo "--- daemon.log so far ---"
+adb shell cat /data/adb/smsforwarder-ksu/daemon.log
+
+echo "=== 4. send SMS 1 ==="
+adb emu sms send 10086 "您的验证码是 123456" || { fail "adb emu sms send failed"; exit 1;}
+echo "waiting for POST #1..."
+python3 e2e/check_posts.py --log "$CAPTURE_LOG" --expect "10086:123456" --wait 150 || { fail "POST #1 missing/wrong"; exit 1;}
+
+echo "=== 5. duplicate check: 60s quiet window ==="
+sleep 60
+python3 e2e/check_posts.py --log "$CAPTURE_LOG" --expect "10086:123456" --wait 5 || { fail "duplicate POST detected"; exit 1;}
+daemon_alive || { fail "daemon died after SMS 1"; exit 1;}
+echo "no duplicates, daemon still alive"
+
+echo "=== 6. bonus: install App, force-stop it, send SMS 2 ==="
+adb install -r /tmp/e2e/app.apk || { fail "adb install app.apk"; exit 1;}
+adb shell am force-stop cn.ppps.forwarder.ksu
+adb emu sms send 10086 "您的验证码是 654321" || { fail "adb emu sms send #2 failed"; exit 1;}
+echo "waiting for POST #2 (daemon must forward with App force-stopped)..."
+python3 e2e/check_posts.py --log "$CAPTURE_LOG" --expect "10086:123456,10086:654321" --wait 150 || { fail "POST #2 missing/wrong (daemon did not survive force-stop)"; exit 1;}
+daemon_alive || { fail "daemon died after SMS 2"; exit 1;}
+
+echo "=== 7. daemon.log tail ==="
+adb shell cat /data/adb/smsforwarder-ksu/daemon.log
+echo "ALL E2E CHECKS PASSED"
+exit 0
