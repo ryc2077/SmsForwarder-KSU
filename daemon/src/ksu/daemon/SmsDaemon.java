@@ -422,10 +422,13 @@ public class SmsDaemon {
     /** 查 _id 大于 lastId 的收件箱短信，按 date 升序 */
     private List<SmsRow> queryNewSms(long lastId) {
         List<SmsRow> list = new ArrayList<>();
+        // 超时 90 秒：content 本身又是一个 app_process，冷启动就要时间；
+        // 真机约 1 秒就回，模拟器软仿真（TCG）下要 30-45 秒，15 秒根本不够
+        // （第 14 轮 E2E：每次都是 cmd timeout: content，一条也没查到）。
         String output = execCmd(new String[]{
                 "content", "query", "--uri", "content://sms/inbox",
                 "--projection", "_id:address:body:date:type:subscription_id",
-                "--sort", "date ASC", "--where", "_id>" + lastId}, 15);
+                "--sort", "date ASC", "--where", "_id>" + lastId}, 90);
         if (output == null || output.contains("No result found")) return list;
         for (String chunk : ROW_SPLIT.split(output)) {
             String text = chunk.trim();
