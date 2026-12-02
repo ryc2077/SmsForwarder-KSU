@@ -41,7 +41,7 @@ const val SP_ENABLE_SMS = "enable_sms"
 
 //Root 读取短信库（KSU）：绕过短信广播，直接读系统短信库
 const val SP_ENABLE_ROOT_SMS = "enable_root_sms"
-const val SP_ROOT_SMS_INTERVAL = "root_sms_interval"
+const val SP_ROOT_SMS_FALLBACK_INTERVAL_MIN = "root_sms_fallback_interval_min"
 
 const val SP_ENABLE_PHONE = "enable_phone"
 const val SP_ENABLE_CALL_TYPE_1 = "enable_call_type_1"

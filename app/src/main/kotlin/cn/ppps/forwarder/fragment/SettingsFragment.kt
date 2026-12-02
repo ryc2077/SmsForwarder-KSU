@@ -405,21 +405,19 @@ class SettingsFragment : BaseFragment<FragmentSettingsBinding?>(), View.OnClickL
             }
         }
         sbEnableRootSms.isChecked = SettingUtils.enableRootSms
-        //轮询间隔
+        //兜底补扫间隔（分钟）：主触发是短信库变化事件，轮询只是兜底
         rgRootSmsInterval.check(
-            when (SettingUtils.rootSmsInterval) {
-                5 -> R.id.rb_root_interval_5
-                30 -> R.id.rb_root_interval_30
+            when (SettingUtils.rootSmsFallbackIntervalMin) {
+                15 -> R.id.rb_root_interval_15
                 60 -> R.id.rb_root_interval_60
-                else -> R.id.rb_root_interval_10
+                else -> R.id.rb_root_interval_30
             }
         )
         rgRootSmsInterval.setOnCheckedChangeListener { _: RadioGroup?, checkedId: Int ->
-            SettingUtils.rootSmsInterval = when (checkedId) {
-                R.id.rb_root_interval_5 -> 5
-                R.id.rb_root_interval_30 -> 30
+            SettingUtils.rootSmsFallbackIntervalMin = when (checkedId) {
+                R.id.rb_root_interval_15 -> 15
                 R.id.rb_root_interval_60 -> 60
-                else -> 10
+                else -> 30
             }
         }
         //测试 Root：后台线程检测 + 查库计数，不转发

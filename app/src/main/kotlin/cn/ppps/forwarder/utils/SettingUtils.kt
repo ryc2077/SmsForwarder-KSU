@@ -22,8 +22,9 @@ class SettingUtils private constructor() {
         //是否启用 Root 读取短信库（KSU）：绕过短信广播，直接读系统短信库
         var enableRootSms: Boolean by SharedPreference(SP_ENABLE_ROOT_SMS, false)
 
-        //Root 读取短信库轮询间隔（秒）
-        var rootSmsInterval: Int by SharedPreference(SP_ROOT_SMS_INTERVAL, 10)
+        //Root 读取短信库兜底补扫间隔（分钟）：主触发是短信库变化事件，
+        //轮询只是兜底。旧版存的是秒级值（5/10/30/60），换新 key 后默认 30 分钟。
+        var rootSmsFallbackIntervalMin: Int by SharedPreference(SP_ROOT_SMS_FALLBACK_INTERVAL_MIN, 30)
 
         //是否转发通话
         var enablePhone: Boolean by SharedPreference(SP_ENABLE_PHONE, false)

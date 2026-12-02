@@ -9,6 +9,8 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
+import android.database.ContentObserver
+import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
@@ -36,12 +38,16 @@ import java.util.Date
 import java.util.Locale
 
 /**
- * Root 读取短信库服务（KSU）。
+ * Root 读取短信库服务（KSU，事件触发版）。
  *
  * 小米 HyperOS/MIUI 会把部分验证码短信归为“通知类短信”，不走普通短信广播，
  * SmsReceiver 永远收不到；MIUI 免费网络短信 / 5G 消息也不走短信广播。
- * 本服务每隔几秒以 Root 身份直接查系统短信库（content://sms/inbox），
- * 把广播漏掉的短信补进与 SmsReceiver 完全相同的转发链路（SendWorker → 转发规则 → 发送通道）。
+ * 本服务监听系统短信库（content://sms）的变化：库里一有新短信就立即触发，
+ * 以 Root 身份查库，把广播漏掉的短信补进与 SmsReceiver 完全相同的转发链路
+ * （SendWorker → 转发规则 → 发送通道）。平时不轮询、不耗电。
+ *
+ * 兜底：服务启动时先补扫一次；另有一个慢速兜底轮询（默认 30 分钟一次），
+ * 防止某次 observer 回调丢失。轮询只是兜底，主触发是短信库变化事件。
  *
  * 去重（三层，缺一不可）：
  * 1. 只处理 _id 大于已见最大 _id 的新行，处理过的行永不重读；
@@ -54,20 +60,35 @@ class RootSmsService : Service() {
     private val TAG: String = RootSmsService::class.java.simpleName
 
     private var notificationManager: NotificationManager? = null
-    private var handlerThread: HandlerThread? = null
-    private var pollHandler: Handler? = null
+    private var observerThread: HandlerThread? = null
+    private var observerHandler: Handler? = null
+    private var smsObserver: ContentObserver? = null
 
-    private val pollRunnable = Runnable { doPoll() }
+    // 一条短信入库会触发多次 onChange（写入、标记已读等），800ms 防抖合并成一次扫描
+    private val scanRunnable = Runnable { doScan() }
+    private val fallbackRunnable = Runnable { doScan() }
 
     override fun onCreate() {
         super.onCreate()
         isRunning = true
         createNotificationChannel()
-        startForeground(ROOT_NOTIFY_ID, createNotification("Root 短信轮询运行中…"))
-        handlerThread = HandlerThread("RootSmsPoller").apply { start() }
-        pollHandler = Handler(handlerThread!!.looper)
-        pollHandler!!.post(pollRunnable)
-        Log.d(TAG, "RootSmsService started, interval=${SettingUtils.rootSmsInterval}s")
+        startForeground(ROOT_NOTIFY_ID, createNotification("Root 短信监听运行中…"))
+        observerThread = HandlerThread("RootSmsObserver").apply { start() }
+        observerHandler = Handler(observerThread!!.looper)
+        smsObserver = object : ContentObserver(observerHandler) {
+            override fun onChange(selfChange: Boolean) {
+                triggerScan()
+            }
+
+            override fun onChange(selfChange: Boolean, uri: Uri?) {
+                triggerScan()
+            }
+        }
+        contentResolver.registerContentObserver(Uri.parse("content://sms"), true, smsObserver!!)
+        // 启动时先补扫一次，防止服务停掉期间漏掉的短信
+        observerHandler!!.post(scanRunnable)
+        scheduleFallback()
+        Log.d(TAG, "RootSmsService started (event-driven), fallback=${SettingUtils.rootSmsFallbackIntervalMin}min")
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -76,8 +97,11 @@ class RootSmsService : Service() {
 
     override fun onDestroy() {
         try {
-            pollHandler?.removeCallbacks(pollRunnable)
-            handlerThread?.quitSafely()
+            smsObserver?.let { contentResolver.unregisterContentObserver(it) }
+            smsObserver = null
+            observerHandler?.removeCallbacks(scanRunnable)
+            observerHandler?.removeCallbacks(fallbackRunnable)
+            observerThread?.quitSafely()
         } catch (_: Exception) {
         }
         isRunning = false
@@ -87,13 +111,21 @@ class RootSmsService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
-    private fun scheduleNext() {
-        val intervalMs = (SettingUtils.rootSmsInterval.coerceIn(5, 3600) * 1000).toLong()
-        pollHandler?.postDelayed(pollRunnable, intervalMs)
+    /** observer 回调：防抖后扫一次库 */
+    private fun triggerScan() {
+        observerHandler?.removeCallbacks(scanRunnable)
+        observerHandler?.postDelayed(scanRunnable, SCAN_DEBOUNCE_MS)
     }
 
-    /** 一次轮询：查库 → 去重 → 入队 SendWorker */
-    private fun doPoll() {
+    /** 兜底轮询：距上次扫描超过兜底间隔后还没有事件触发，就主动扫一次 */
+    private fun scheduleFallback() {
+        val intervalMs = (SettingUtils.rootSmsFallbackIntervalMin.coerceIn(5, 1440) * 60 * 1000).toLong()
+        observerHandler?.removeCallbacks(fallbackRunnable)
+        observerHandler?.postDelayed(fallbackRunnable, intervalMs)
+    }
+
+    /** 一次扫描：查库 → 去重 → 入队 SendWorker（与旧版 doPoll 同一套逻辑） */
+    private fun doScan() {
         try {
             if (!SettingUtils.enableRootSms) {
                 Log.d(TAG, "enableRootSms is off, stop self")
@@ -145,13 +177,13 @@ class RootSmsService : Service() {
                 .putLong(KEY_LAST_POLL, System.currentTimeMillis())
                 .putString(KEY_LAST_ERROR, "")
                 .apply()
-            if (forwarded > 0) Log.d(TAG, "doPoll forwarded=$forwarded")
+            if (forwarded > 0) Log.d(TAG, "doScan forwarded=$forwarded")
             updateNotification(statusText(this))
         } catch (e: Exception) {
-            Log.e(TAG, "doPoll failed: ${e.message}")
+            Log.e(TAG, "doScan failed: ${e.message}")
             statusPrefs().edit().putString(KEY_LAST_ERROR, e.message ?: "未知错误").apply()
         } finally {
-            scheduleNext()
+            scheduleFallback()
         }
     }
 
@@ -223,6 +255,7 @@ class RootSmsService : Service() {
         private const val KEY_LAST_POLL = "last_poll"
         private const val KEY_FORWARDED = "forwarded"
         private const val KEY_LAST_ERROR = "last_error"
+        private const val SCAN_DEBOUNCE_MS = 800L
 
         fun start(context: Context) {
             val intent = Intent(context, RootSmsService::class.java)
@@ -252,9 +285,9 @@ class RootSmsService : Service() {
                 "从未"
             }
             return if (lastError.isNotEmpty()) {
-                "Root 轮询：上次 $timeStr（出错：$lastError），已转发 $forwarded 条"
+                "Root 监听：上次 $timeStr（出错：$lastError），已转发 $forwarded 条"
             } else {
-                "Root 轮询：上次 $timeStr，已转发 $forwarded 条"
+                "Root 监听：上次 $timeStr，已转发 $forwarded 条"
             }
         }
 

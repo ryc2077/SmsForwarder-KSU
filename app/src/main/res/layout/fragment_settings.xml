@@ -106,6 +106,14 @@
                         android:textSize="@dimen/text_size_mini"
                         tools:ignore="SmallSp" />
 
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="3dp"
+                        android:text="@string/root_sms_fallback_label"
+                        android:textSize="@dimen/text_size_mini"
+                        tools:ignore="SmallSp" />
+
                     <RadioGroup
                         android:id="@+id/rg_root_sms_interval"
                         style="@style/rg_style"
@@ -115,28 +123,22 @@
                         android:orientation="horizontal">
 
                         <RadioButton
-                            android:id="@+id/rb_root_interval_5"
+                            android:id="@+id/rb_root_interval_15"
                             style="@style/rg_rb_style_wrap"
-                            android:text="@string/root_sms_interval_5"
-                            tools:ignore="TouchTargetSizeCheck" />
-
-                        <RadioButton
-                            android:id="@+id/rb_root_interval_10"
-                            style="@style/rg_rb_style_wrap"
-                            android:checked="true"
-                            android:text="@string/root_sms_interval_10"
+                            android:text="@string/root_sms_interval_15m"
                             tools:ignore="TouchTargetSizeCheck" />
 
                         <RadioButton
                             android:id="@+id/rb_root_interval_30"
                             style="@style/rg_rb_style_wrap"
-                            android:text="@string/root_sms_interval_30"
+                            android:checked="true"
+                            android:text="@string/root_sms_interval_30m"
                             tools:ignore="TouchTargetSizeCheck" />
 
                         <RadioButton
                             android:id="@+id/rb_root_interval_60"
                             style="@style/rg_rb_style_wrap"
-                            android:text="@string/root_sms_interval_60"
+                            android:text="@string/root_sms_interval_60m"
                             tools:ignore="TouchTargetSizeCheck" />
 
                     </RadioGroup>
