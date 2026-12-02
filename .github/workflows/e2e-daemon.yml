@@ -111,6 +111,16 @@ jobs:
           [ -s /tmp/e2e/daemon.dex ] || { echo "ERROR: daemon.dex empty"; exit 1; }
           python3 -c "d=open('/tmp/e2e/daemon.dex','rb').read(4); assert d==b'dex\n', d; print('daemon.dex magic OK')"
 
+      # Runner 的 cmdline-tools 是按 Java 17 编译的（class file 61.0），JDK 11
+      # 根本跑不起来（SKIP_JDK_VERSION_CHECK 只能跳过检查，跳不过类版本）。
+      # 编译已做完（AGP 7.2.2 必须用 JDK 11），这里起再切到 JDK 17 给模拟器用。
+      - name: set up JDK 17 for emulator
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'zulu'
+          java-version: '17'
+          java-package: jdk
+
       # google_apis 镜像（不要带 Play 商店的）：adb shell 默认就是 root，
       # 守护进程才能以 root 身份跑。
       # 注意：上一轮这里在 `yes | sdkmanager --licenses` 上 0.1 秒就失败退出，
