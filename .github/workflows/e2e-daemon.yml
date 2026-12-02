@@ -24,9 +24,9 @@ jobs:
     # 跑到 adb 上线（Timeout waiting for emulator to boot）。macOS 用
     # Hypervisor.framework 硬件加速，1-2 分钟就能起来；本仓库是 public，
     # Actions 分钟数免费，不用在意 macOS 10 倍计费。
-    # 注意：macos-14 是 Apple Silicon，模拟器必须用 arm64-v8a 镜像；
+    # 注意：macos-15 是 Apple Silicon，模拟器必须用 arm64-v8a 镜像；
     # App 安装包改用 universal（全 ABI 通吃），daemon.dex 与架构无关。
-    runs-on: macos-14
+    runs-on: macos-15
     timeout-minutes: 45
     # Runner 自带的 cmdline-tools 要求 JDK 17+，但本工程编译（AGP 7.2.2）
     # 必须用 JDK 11；sdkmanager/avdmanager 本身给出了这个跳过检查的开关。
