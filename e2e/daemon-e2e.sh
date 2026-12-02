@@ -84,6 +84,11 @@ adb shell "chmod 755 /data/adb/modules/smsforwarder-daemon/daemon.dex /data/adb/
 
 echo "=== 3. start daemon via service.sh (production command) ==="
 adb shell "ls -l /system/bin/app_process*" || { fail "app_process missing"; exit 1; }
+echo "--- pre-flight: can app_process even run on this emulator? ---"
+adb shell "cat /proc/meminfo | head -4"
+adb shell "app_process /system/bin" 2>&1 | head -3 || true
+echo "--- pre-flight: runtime + dex load (nonexistent class must print an error, not die silently) ---"
+adb shell "CLASSPATH=/data/adb/modules/smsforwarder-daemon/daemon.dex timeout 30 app_process /system/bin ksu.daemon.NoSuchClass" 2>&1 | head -5 || true
 adb shell "sh /data/adb/modules/smsforwarder-daemon/service.sh"
 # TCG 下 app_process 启动很慢（第 9 轮 30 秒就判死刑，daemon.log 还是空的，
 # 说明 JVM 还没跑到 main），等 180 秒，每 5 秒查一次 pid。
@@ -99,6 +104,10 @@ if [ "$ALIVE" -eq 0 ]; then
   adb shell "ls -la /data/adb/smsforwarder-ksu/ /data/adb/modules/smsforwarder-daemon/"
   adb shell "ps -A | grep -E 'app_process|ksu' || echo '(no app_process in ps)'"
   adb shell "cat /data/adb/smsforwarder-ksu/daemon.log; echo '(end of daemon.log)'"
+  echo "--- diagnostics: who killed it? (LMK/OOM leaves traces in dmesg) ---"
+  adb shell "cat /proc/meminfo | head -4"
+  adb shell "dmesg 2>/dev/null | grep -iE 'lowmemory|killed process|oom|app_process' | tail -20 || echo '(no LMK/OOM lines in dmesg)'"
+  adb shell "logcat -d -b events 2>/dev/null | grep -i kill | tail -10 || echo '(no kill lines in logcat events)'"
   echo "--- foreground smoke run (60s) to see the startup error ---"
   adb shell "CLASSPATH=/data/adb/modules/smsforwarder-daemon/daemon.dex timeout 60 app_process /system/bin ksu.daemon.SmsDaemon" || true
   fail "daemon did not stay alive"

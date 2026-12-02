@@ -50,15 +50,19 @@ jobs:
         run: |
           set +e
           RUN_ID=""
-          for i in $(seq 1 20); do
-            RUN_ID=$(gh run list --workflow build-ksu.yml --branch main --limit 10 \
-              --json databaseId,conclusion,headSha \
-              --jq ".[] | select(.headSha==\"$GITHUB_SHA\" and .conclusion==\"success\") | .databaseId" | head -1)
-            [ -n "$RUN_ID" ] && break
-            FAILED=$(gh run list --workflow build-ksu.yml --branch main --limit 10 \
-              --json databaseId,conclusion,headSha \
-              --jq ".[] | select(.headSha==\"$GITHUB_SHA\" and (.conclusion==\"failure\" or .conclusion==\"cancelled\")) | .databaseId" | head -1)
-            [ -n "$FAILED" ] && break
+          # 先按 headSha 找候选 run，再用 gh run view（单条接口，数据新鲜）
+          # 查它的 conclusion：第 11 轮证明 list 接口的 conclusion 会滞后
+          # 好几分钟（构建 18:30:13 已 success，18:31:46 的 list 还查不到）。
+          for i in $(seq 1 30); do
+            CANDIDATE=$(gh run list --workflow build-ksu.yml --branch main --limit 10 \
+              --json databaseId,headSha \
+              --jq ".[] | select(.headSha==\"$GITHUB_SHA\") | .databaseId" | head -1)
+            if [ -n "$CANDIDATE" ]; then
+              CONC=$(gh run view "$CANDIDATE" --json conclusion --jq .conclusion)
+              STATUS=$(gh run view "$CANDIDATE" --json status --jq .status)
+              if [ "$CONC" = "success" ]; then RUN_ID="$CANDIDATE"; break; fi
+              if [ "$STATUS" = "completed" ]; then break; fi
+            fi
             echo "waiting for Build KSU run for $GITHUB_SHA ($((i*30))s)..."
             sleep 30
           done
@@ -167,7 +171,9 @@ jobs:
       # （见 job 级 env）；第 5、6 轮就是没设它，模拟器一启动就退出，
       # 25 分钟超时不是启动慢，是根本没在跑。
       # 镜像用 API 30 + default（AOSP，同样是 userdebug，adb 默认 root）、
-      # 2G 内存、关 GPU；TCG 启动慢，超时放宽到 30 分钟。
+      # 4G 内存、关 GPU；TCG 启动慢，超时放宽到 30 分钟。
+      # 内存 4G：第 9、11 轮守护进程启动后立刻被 SIGKILL（daemon.log 只有
+      # "Killed"、daemon.pid 0 字节），疑似 2G 内存下 LMK 杀进程，先给足内存。
       - name: E2E test on emulator
         uses: reactivecircus/android-emulator-runner@v2
         with:
@@ -175,7 +181,7 @@ jobs:
           target: default
           arch: x86_64
           profile: Nexus 6
-          ram-size: 2048
+          ram-size: 4096
           emulator-options: -no-snapshot-save -no-window -gpu off -noaudio -no-boot-anim
           disable-animations: true
           emulator-boot-timeout: 1800
