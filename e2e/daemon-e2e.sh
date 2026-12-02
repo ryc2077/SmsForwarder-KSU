@@ -26,6 +26,11 @@ echo "--- daemon.log tail ---"
 tail -n 30 "$DAEMON_LOG"
 fi
 [ -n "$SERVER_PID" ] && kill "$SERVER_PID" 2>/dev/null || true
+if [ "$FAIL" -ne 0 ]; then
+  echo "--- diagnostics: is the SMS actually in the inbox? (direct content query, same args as the daemon) ---"
+  adb shell "cat /data/adb/smsforwarder-ksu/last_id 2>/dev/null; echo '(last_id above)'"
+  adb shell "content query --uri content://sms/inbox --projection _id:address:body:date:type:subscription_id --sort 'date ASC'; echo CONTENT_EXIT=\$?" || true
+fi
 if [ "$FAIL" -eq 0 ]; then echo "E2E RESULT: PASS"; else echo "E2E RESULT: FAIL"; fi
 exit "$FAIL"
 }
