@@ -26,8 +26,14 @@ fi
 [ -n "$D8" ] || { echo "ERROR: d8 not found"; exit 1; }
 echo "d8=$D8"
 
-echo "=== build daemon.dex ==="
-"$D8" --min-api 26 --output "$ASSETS/daemon.dex" /tmp/daemon-classes
+echo "=== package classes into jar (d8 does not accept a raw classes dir) ==="
+rm -f /tmp/daemon-classes.jar
+(cd /tmp/daemon-classes && jar cf /tmp/daemon-classes.jar .)
+
+echo "=== build daemon.dex (d8 --output must be a directory, not a .dex file) ==="
+rm -rf /tmp/daemon-dex-out && mkdir -p /tmp/daemon-dex-out
+"$D8" --min-api 26 --output /tmp/daemon-dex-out /tmp/daemon-classes.jar
+cp /tmp/daemon-dex-out/classes.dex "$ASSETS/daemon.dex"
 
 echo "=== stage module files ==="
 cp "$ROOT/daemon/module/module.prop" "$ROOT/daemon/module/service.sh" "$ASSETS/"
