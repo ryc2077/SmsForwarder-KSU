@@ -40,6 +40,19 @@ jobs:
       - name: Build debug APK with Gradle
         run: bash ./gradlew assembleDebug --stacktrace
 
+      # 校验包名：共存的关键，包名必须是 cn.ppps.forwarder.ksu，否则和原版装不到一起
+      - name: Verify package name
+        run: |
+          ANDROID_HOME="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          AAPT=$(find "$ANDROID_HOME/build-tools" -name aapt -type f | head -1)
+          echo "aapt=$AAPT"
+          APK=$(ls app/build/outputs/apk/debug/*arm64-v8a*debug.apk | head -1)
+          echo "apk=$APK"
+          "$AAPT" dump badging "$APK" | grep -E "^package:"
+          PKG=$("$AAPT" dump badging "$APK" | grep -oP "^package: name='\K[^']+")
+          echo "package=$PKG"
+          [ "$PKG" = "cn.ppps.forwarder.ksu" ] || { echo "ERROR: unexpected package name: $PKG"; exit 1; }
+
       # 存档：arm64-v8a（红米 K90 Pro Max 用这个）
       - name: Upload APK arm64-v8a
         uses: actions/upload-artifact@v4

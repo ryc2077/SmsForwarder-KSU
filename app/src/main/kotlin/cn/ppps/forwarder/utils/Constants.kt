@@ -34,7 +34,7 @@ const val IS_AGREE_PRIVACY_KEY = "is_agree_privacy_key"
 
 //数据库
 const val DATABASE_NAME = "sms_forwarder.db"
-const val PACKAGE_NAME = "cn.ppps.forwarder"
+const val PACKAGE_NAME = "cn.ppps.forwarder.ksu"
 
 //通用设置
 const val SP_ENABLE_SMS = "enable_sms"
