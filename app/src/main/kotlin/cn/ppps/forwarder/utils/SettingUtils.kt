@@ -19,6 +19,12 @@ class SettingUtils private constructor() {
         //是否转发短信
         var enableSms: Boolean by SharedPreference(SP_ENABLE_SMS, false)
 
+        //是否启用 Root 读取短信库（KSU）：绕过短信广播，直接读系统短信库
+        var enableRootSms: Boolean by SharedPreference(SP_ENABLE_ROOT_SMS, false)
+
+        //Root 读取短信库轮询间隔（秒）
+        var rootSmsInterval: Int by SharedPreference(SP_ROOT_SMS_INTERVAL, 10)
+
         //是否转发通话
         var enablePhone: Boolean by SharedPreference(SP_ENABLE_PHONE, false)
 

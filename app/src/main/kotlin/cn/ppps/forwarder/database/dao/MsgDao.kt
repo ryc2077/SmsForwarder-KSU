@@ -14,6 +14,7 @@ import cn.ppps.forwarder.database.entity.Msg
 import cn.ppps.forwarder.database.entity.MsgAndLogs
 import io.reactivex.Completable
 import io.reactivex.Single
+import java.util.Date
 
 @Dao
 interface MsgDao {
@@ -44,6 +45,10 @@ interface MsgDao {
 
     @Query("SELECT count(*) FROM Msg where type=:type")
     fun count(type: String): Single<Int>
+
+    //Root 轮询去重用：广播路径已转发的短信在 Msg 表里有记录（time 为入库时间）
+    @Query("SELECT count(*) FROM Msg WHERE type='sms' AND `from`=:from AND content=:content AND time>=:since")
+    fun countByFromContentSince(from: String, content: String, since: Date): Int
 
     @Transaction
     @Query("SELECT * FROM Msg WHERE type = :type ORDER BY id DESC")

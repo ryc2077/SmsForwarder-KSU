@@ -39,6 +39,10 @@ const val PACKAGE_NAME = "cn.ppps.forwarder"
 //通用设置
 const val SP_ENABLE_SMS = "enable_sms"
 
+//Root 读取短信库（KSU）：绕过短信广播，直接读系统短信库
+const val SP_ENABLE_ROOT_SMS = "enable_root_sms"
+const val SP_ROOT_SMS_INTERVAL = "root_sms_interval"
+
 const val SP_ENABLE_PHONE = "enable_phone"
 const val SP_ENABLE_CALL_TYPE_1 = "enable_call_type_1"
 const val SP_ENABLE_CALL_TYPE_2 = "enable_call_type_2"

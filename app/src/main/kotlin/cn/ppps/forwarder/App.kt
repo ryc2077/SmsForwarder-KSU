@@ -33,6 +33,7 @@ import cn.ppps.forwarder.receiver.LockScreenReceiver
 import cn.ppps.forwarder.receiver.NetworkChangeReceiver
 import cn.ppps.forwarder.service.BluetoothScanService
 import cn.ppps.forwarder.service.ForegroundService
+import cn.ppps.forwarder.service.RootSmsService
 import cn.ppps.forwarder.service.HttpServerService
 import cn.ppps.forwarder.service.LocationService
 import cn.ppps.forwarder.utils.ACTION_START
@@ -206,6 +207,11 @@ class App : Application(), CactusCallback, Configuration.Provider by Core {
                 startForegroundService(foregroundServiceIntent)
             } else {
                 startService(foregroundServiceIntent)
+            }
+
+            //启动Root短信轮询服务（KSU）
+            if (SettingUtils.enableRootSms) {
+                RootSmsService.start(this)
             }
 
             //启动HttpServer

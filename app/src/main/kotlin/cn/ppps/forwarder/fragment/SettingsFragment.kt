@@ -42,6 +42,7 @@ import cn.ppps.forwarder.service.BluetoothScanService
 import cn.ppps.forwarder.service.ForegroundService
 import cn.ppps.forwarder.service.LocationService
 import cn.ppps.forwarder.service.NotificationService
+import cn.ppps.forwarder.service.RootSmsService
 import cn.ppps.forwarder.utils.ACTION_RESTART
 import cn.ppps.forwarder.utils.ACTION_START
 import cn.ppps.forwarder.utils.ACTION_STOP
@@ -141,6 +142,8 @@ class SettingsFragment : BaseFragment<FragmentSettingsBinding?>(), View.OnClickL
 
         //转发短信广播
         switchEnableSms(binding!!.sbEnableSms)
+        //Root 读取短信库（KSU）
+        switchEnableRootSms(binding!!.sbEnableRootSms, binding!!.tvRootSmsStatus, binding!!.btnRootSmsTest, binding!!.rgRootSmsInterval)
         //转发通话记录
         switchEnablePhone(binding!!.sbEnablePhone, binding!!.scbCallType1, binding!!.scbCallType2, binding!!.scbCallType3, binding!!.scbCallType4, binding!!.scbCallType5, binding!!.scbCallType6)
         //转发应用通知
@@ -221,6 +224,8 @@ class SettingsFragment : BaseFragment<FragmentSettingsBinding?>(), View.OnClickL
         super.onResume()
         //初始化APP下拉列表
         initAppSpinner()
+        //刷新 Root 轮询状态
+        binding?.tvRootSmsStatus?.text = RootSmsService.getStatusText(requireContext())
     }
 
     override fun initListeners() {
@@ -385,6 +390,51 @@ class SettingsFragment : BaseFragment<FragmentSettingsBinding?>(), View.OnClickL
             }
         }
         sbEnableSms.isChecked = SettingUtils.enableSms
+    }
+
+    //Root 读取短信库（KSU）：绕过短信广播，直接读系统短信库
+    @SuppressLint("UseSwitchCompatOrMaterialCode")
+    private fun switchEnableRootSms(sbEnableRootSms: SwitchButton, tvRootSmsStatus: TextView, btnRootSmsTest: View, rgRootSmsInterval: RadioGroup) {
+        sbEnableRootSms.setOnCheckedChangeListener { _: CompoundButton?, isChecked: Boolean ->
+            SettingUtils.enableRootSms = isChecked
+            if (isChecked) {
+                RootSmsService.start(requireContext())
+                XToastUtils.info(R.string.root_sms_enabled_tips)
+            } else {
+                RootSmsService.stop(requireContext())
+            }
+        }
+        sbEnableRootSms.isChecked = SettingUtils.enableRootSms
+        //轮询间隔
+        rgRootSmsInterval.check(
+            when (SettingUtils.rootSmsInterval) {
+                5 -> R.id.rb_root_interval_5
+                30 -> R.id.rb_root_interval_30
+                60 -> R.id.rb_root_interval_60
+                else -> R.id.rb_root_interval_10
+            }
+        )
+        rgRootSmsInterval.setOnCheckedChangeListener { _: RadioGroup?, checkedId: Int ->
+            SettingUtils.rootSmsInterval = when (checkedId) {
+                R.id.rb_root_interval_5 -> 5
+                R.id.rb_root_interval_30 -> 30
+                R.id.rb_root_interval_60 -> 60
+                else -> 10
+            }
+        }
+        //测试 Root：后台线程检测 + 查库计数，不转发
+        btnRootSmsTest.setOnClickListener {
+            btnRootSmsTest.isEnabled = false
+            tvRootSmsStatus.text = getString(R.string.root_sms_testing)
+            Thread {
+                val result = RootSmsService.testRootAndPoll(requireContext())
+                activity?.runOnUiThread {
+                    tvRootSmsStatus.text = result
+                    btnRootSmsTest.isEnabled = true
+                }
+            }.start()
+        }
+        tvRootSmsStatus.text = RootSmsService.getStatusText(requireContext())
     }
 
     //转发通话

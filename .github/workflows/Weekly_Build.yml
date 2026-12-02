@@ -1,9 +1,8 @@
 name: Weekly Build
 
 # 触发器
+# KSU fork：已去掉定时触发（原定时构建要从pppscn/keystore私有仓库取签名，在 fork 里必然失败）
 on:
-  schedule:
-    - cron: '0 15 * * 0' #每周天在国际标准时间15点(北京时间+8，即 23:00)
   workflow_dispatch:
     inputs:
       root_sol:
