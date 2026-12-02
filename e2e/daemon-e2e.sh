@@ -83,14 +83,27 @@ adb push /tmp/e2e-daemon.conf /data/adb/smsforwarder-ksu/daemon.conf || { fail "
 adb shell "chmod 755 /data/adb/modules/smsforwarder-daemon/daemon.dex /data/adb/modules/smsforwarder-daemon/service.sh; chmod 600 /data/adb/smsforwarder-ksu/daemon.conf"
 
 echo "=== 3. start daemon via service.sh (production command) ==="
+adb shell "ls -l /system/bin/app_process*" || { fail "app_process missing"; exit 1; }
 adb shell "sh /data/adb/modules/smsforwarder-daemon/service.sh"
-sleep 3
-if ! daemon_alive; then
-echo "daemon not alive after service.sh, retrying detached with setsid"
-adb shell "setsid sh /data/adb/modules/smsforwarder-daemon/service.sh >/dev/null 2>&1 < /dev/null &"
-sleep 3
+# TCG 下 app_process 启动很慢（第 9 轮 30 秒就判死刑，daemon.log 还是空的，
+# 说明 JVM 还没跑到 main），等 180 秒，每 5 秒查一次 pid。
+echo "waiting for daemon to come up (TCG is slow, up to 180s)..."
+START=$(date +%s)
+ALIVE=0
+while [ $(( $(date +%s) - START )) -lt 180 ]; do
+  if daemon_alive; then ALIVE=1; break; fi
+  sleep 5
+done
+if [ "$ALIVE" -eq 0 ]; then
+  echo "--- diagnostics: daemon never came up ---"
+  adb shell "ls -la /data/adb/smsforwarder-ksu/ /data/adb/modules/smsforwarder-daemon/"
+  adb shell "ps -A | grep -E 'app_process|ksu' || echo '(no app_process in ps)'"
+  adb shell "cat /data/adb/smsforwarder-ksu/daemon.log; echo '(end of daemon.log)'"
+  echo "--- foreground smoke run (60s) to see the startup error ---"
+  adb shell "CLASSPATH=/data/adb/modules/smsforwarder-daemon/daemon.dex timeout 60 app_process /system/bin ksu.daemon.SmsDaemon" || true
+  fail "daemon did not stay alive"
+  exit 1
 fi
-daemon_alive || { fail "daemon did not stay alive"; exit 1;}
 echo "daemon alive: pid=$(adb shell cat /data/adb/smsforwarder-ksu/daemon.pid | tr -d '\r')"
 wait_for_log "daemon started" 60 || { fail "daemon.log has no 'daemon started'"; exit 1;}
 echo "--- daemon.log so far ---"
