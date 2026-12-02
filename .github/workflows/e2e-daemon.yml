@@ -39,10 +39,9 @@ jobs:
       - uses: actions/checkout@v4
 
       # 取 APK：优先用与当前提交一致的最新成功 Build KSU 产物。
-      # 注意：push 会同时触发 Build KSU 和这次手动触发，E2E 启动时构建
-      # 往往还没跑完——第 8、9、10 轮都是 "matching build run: none"、
-      # 被迫本地重编。所以这里最多等 10 分钟，等构建跑完再拿产物；
-      # 构建失败或 10 分钟还没出结果，就回落到本地编译。
+      # 只查一次，不等：push 触发的构建经常要 15 分钟以上才创建出来
+      # （第 12 轮：构建 19:06 才创建、19:11 才成功，15 分钟轮询白等一场），
+      # 等它比本地重编（约 5 分钟）还慢。构建已成就用产物，否则本地编。
       - name: Get APK from latest successful Build KSU
         id: get-apk
         env:
@@ -50,22 +49,13 @@ jobs:
         run: |
           set +e
           RUN_ID=""
-          # 先按 headSha 找候选 run，再用 gh run view（单条接口，数据新鲜）
-          # 查它的 conclusion：第 11 轮证明 list 接口的 conclusion 会滞后
-          # 好几分钟（构建 18:30:13 已 success，18:31:46 的 list 还查不到）。
-          for i in $(seq 1 30); do
-            CANDIDATE=$(gh run list --workflow build-ksu.yml --branch main --limit 10 \
-              --json databaseId,headSha \
-              --jq ".[] | select(.headSha==\"$GITHUB_SHA\") | .databaseId" | head -1)
-            if [ -n "$CANDIDATE" ]; then
-              CONC=$(gh run view "$CANDIDATE" --json conclusion --jq .conclusion)
-              STATUS=$(gh run view "$CANDIDATE" --json status --jq .status)
-              if [ "$CONC" = "success" ]; then RUN_ID="$CANDIDATE"; break; fi
-              if [ "$STATUS" = "completed" ]; then break; fi
-            fi
-            echo "waiting for Build KSU run for $GITHUB_SHA ($((i*30))s)..."
-            sleep 30
-          done
+          CANDIDATE=$(gh run list --workflow build-ksu.yml --branch main --limit 10 \
+            --json databaseId,headSha \
+            --jq ".[] | select(.headSha==\"$GITHUB_SHA\") | .databaseId" | head -1)
+          if [ -n "$CANDIDATE" ]; then
+            CONC=$(gh run view "$CANDIDATE" --json conclusion --jq .conclusion)
+            [ "$CONC" = "success" ] && RUN_ID="$CANDIDATE"
+          fi
           echo "matching build run: ${RUN_ID:-none}"
           if [ -n "$RUN_ID" ]; then
             mkdir -p /tmp/e2e-apk/arm64 /tmp/e2e-apk/universal
@@ -195,6 +185,9 @@ jobs:
           path: |
             /tmp/e2e-capture.log
             /tmp/e2e-server.log
+            /tmp/e2e-dmesg.log
+            /tmp/e2e-logcat.log
+            /tmp/e2e-logcat-crash.log
             /tmp/e2e-daemon.log
             /tmp/e2e-script.log
           if-no-files-found: warn

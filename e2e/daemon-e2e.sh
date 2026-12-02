@@ -86,9 +86,12 @@ echo "=== 3. start daemon via service.sh (production command) ==="
 adb shell "ls -l /system/bin/app_process*" || { fail "app_process missing"; exit 1; }
 echo "--- pre-flight: can app_process even run on this emulator? ---"
 adb shell "cat /proc/meminfo | head -4"
-adb shell "app_process /system/bin" 2>&1 | head -3 || true
-echo "--- pre-flight: runtime + dex load (nonexistent class must print an error, not die silently) ---"
-adb shell "CLASSPATH=/data/adb/modules/smsforwarder-daemon/daemon.dex timeout 30 app_process /system/bin ksu.daemon.NoSuchClass" 2>&1 | head -5 || true
+# 退出码是关键证据：137=SIGKILL，134=SIGABRT（崩溃），139=SIGSEGV，
+# 1=正常 Java 报错（说明 runtime 能起来）。第 12 轮的 NoSuchClass 测试
+# 被 timeout 30 自己杀了（TCG 下 runtime 初始化就不止 30 秒），结论作废，
+# 这次不加 timeout，让它跑完。
+echo "--- pre-flight: nonexistent class (must exit 1 with ClassNotFound, not die silently) ---"
+adb shell "CLASSPATH=/data/adb/modules/smsforwarder-daemon/daemon.dex app_process /system/bin ksu.daemon.NoSuchClass; echo EXIT_CODE=\$?" 2>&1 | head -8 || true
 adb shell "sh /data/adb/modules/smsforwarder-daemon/service.sh"
 # TCG 下 app_process 启动很慢（第 9 轮 30 秒就判死刑，daemon.log 还是空的，
 # 说明 JVM 还没跑到 main），等 180 秒，每 5 秒查一次 pid。
@@ -109,7 +112,11 @@ if [ "$ALIVE" -eq 0 ]; then
   adb shell "dmesg 2>/dev/null | grep -iE 'lowmemory|killed process|oom|app_process' | tail -20 || echo '(no LMK/OOM lines in dmesg)'"
   adb shell "logcat -d -b events 2>/dev/null | grep -i kill | tail -10 || echo '(no kill lines in logcat events)'"
   echo "--- foreground smoke run (60s) to see the startup error ---"
-  adb shell "CLASSPATH=/data/adb/modules/smsforwarder-daemon/daemon.dex timeout 60 app_process /system/bin ksu.daemon.SmsDaemon" || true
+  adb shell "CLASSPATH=/data/adb/modules/smsforwarder-daemon/daemon.dex timeout 60 app_process /system/bin ksu.daemon.SmsDaemon; echo SMOKE_EXIT_CODE=\$?" || true
+  echo "--- full kernel + system logs for post-mortem (uploaded as artifacts) ---"
+  adb shell "dmesg" > /tmp/e2e-dmesg.log 2>/dev/null || true
+  adb shell "logcat -d" > /tmp/e2e-logcat.log 2>/dev/null || true
+  adb shell "logcat -d -b crash" > /tmp/e2e-logcat-crash.log 2>/dev/null || true
   fail "daemon did not stay alive"
   exit 1
 fi
