@@ -1,0 +1,6 @@
+id=smsforwarder-daemon
+name=SmsForwarder Root 守护进程
+version=1.0.0
+versionCode=1
+author=ryc2077 (SmsForwarder-KSU)
+description=独立 Root 守护进程：App 被划掉后台、甚至“强行停止”后仍继续转发短信；开机自动拉起。由短信转发器 KSU 版安装与管理。

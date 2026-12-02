@@ -43,6 +43,7 @@ import cn.ppps.forwarder.service.ForegroundService
 import cn.ppps.forwarder.service.LocationService
 import cn.ppps.forwarder.service.NotificationService
 import cn.ppps.forwarder.service.RootSmsService
+import cn.ppps.forwarder.utils.DaemonInstaller
 import cn.ppps.forwarder.utils.ACTION_RESTART
 import cn.ppps.forwarder.utils.ACTION_START
 import cn.ppps.forwarder.utils.ACTION_STOP
@@ -144,6 +145,8 @@ class SettingsFragment : BaseFragment<FragmentSettingsBinding?>(), View.OnClickL
         switchEnableSms(binding!!.sbEnableSms)
         //Root 读取短信库（KSU）
         switchEnableRootSms(binding!!.sbEnableRootSms, binding!!.tvRootSmsStatus, binding!!.btnRootSmsTest, binding!!.rgRootSmsInterval)
+        //Root 守护进程（KSU 模块，App 被杀后仍转发）
+        setupRootDaemon(binding!!.btnDaemonInstall, binding!!.btnDaemonUninstall, binding!!.tvDaemonStatus)
         //转发通话记录
         switchEnablePhone(binding!!.sbEnablePhone, binding!!.scbCallType1, binding!!.scbCallType2, binding!!.scbCallType3, binding!!.scbCallType4, binding!!.scbCallType5, binding!!.scbCallType6)
         //转发应用通知
@@ -226,6 +229,13 @@ class SettingsFragment : BaseFragment<FragmentSettingsBinding?>(), View.OnClickL
         initAppSpinner()
         //刷新 Root 轮询状态
         binding?.tvRootSmsStatus?.text = RootSmsService.getStatusText(requireContext())
+        //刷新守护进程状态（后台线程查，需 su）
+        Thread {
+            val daemonStatus = DaemonInstaller.status()
+            activity?.runOnUiThread {
+                binding?.tvDaemonStatus?.text = daemonStatus
+            }
+        }.start()
     }
 
     override fun initListeners() {
@@ -433,6 +443,39 @@ class SettingsFragment : BaseFragment<FragmentSettingsBinding?>(), View.OnClickL
             }.start()
         }
         tvRootSmsStatus.text = RootSmsService.getStatusText(requireContext())
+    }
+
+    //Root 守护进程（KSU 模块）：独立进程，App 被杀/强停后仍继续转发
+    private fun setupRootDaemon(btnDaemonInstall: View, btnDaemonUninstall: View, tvDaemonStatus: TextView) {
+        btnDaemonInstall.setOnClickListener {
+            btnDaemonInstall.isEnabled = false
+            tvDaemonStatus.text = getString(R.string.root_daemon_installing)
+            Thread {
+                val result = DaemonInstaller.install(requireContext())
+                activity?.runOnUiThread {
+                    tvDaemonStatus.text = result
+                    btnDaemonInstall.isEnabled = true
+                }
+            }.start()
+        }
+        btnDaemonUninstall.setOnClickListener {
+            btnDaemonUninstall.isEnabled = false
+            tvDaemonStatus.text = getString(R.string.root_daemon_uninstalling)
+            Thread {
+                val result = DaemonInstaller.uninstall()
+                activity?.runOnUiThread {
+                    tvDaemonStatus.text = result
+                    btnDaemonUninstall.isEnabled = true
+                }
+            }.start()
+        }
+        //初次显示：后台线程查状态
+        Thread {
+            val result = DaemonInstaller.status()
+            activity?.runOnUiThread {
+                tvDaemonStatus.text = result
+            }
+        }.start()
     }
 
     //转发通话

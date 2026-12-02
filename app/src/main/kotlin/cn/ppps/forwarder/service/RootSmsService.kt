@@ -36,6 +36,7 @@ import cn.ppps.forwarder.workers.SendWorker
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.math.maxOf
 
 /**
  * Root 读取短信库服务（KSU，事件触发版）。
@@ -53,6 +54,8 @@ import java.util.Locale
  * 1. 只处理 _id 大于已见最大 _id 的新行，处理过的行永不重读；
  * 2. 查本 App 转发记录（Msg 表）：广播路径已转发的短信跳过；
  * 3. 本地指纹集合（from + body + date 的 md5，最近 200 条）：防止重复入队。
+ * 另与 Root 守护进程共用 /data/adb/smsforwarder-ksu/last_id：谁转过谁认领，
+ * 对方不再重复发；进循环前再读一次共享 last_id，跳过守护进程刚认领的行。
  */
 @Suppress("PrivatePropertyName")
 class RootSmsService : Service() {
@@ -133,17 +136,21 @@ class RootSmsService : Service() {
                 return
             }
             val prefs = statusPrefs()
-            val lastId = prefs.getLong(KEY_LAST_ID, 0)
+            // 与守护进程共用 last_id：取两者较大值，守护进程认领过的行不再重复发
+            val lastId = maxOf(prefs.getLong(KEY_LAST_ID, 0), RootUtils.readSharedLastId())
             val rows = RootUtils.queryNewSms(lastId)
             var maxId = lastId
             var forwarded = 0
             if (rows.isNotEmpty()) {
+                // 守护进程可能刚认领过：进循环前再读一次共享 last_id
+                val claimedUpTo = RootUtils.readSharedLastId()
                 val fingerprints = prefs.getStringSet(KEY_FINGERPRINTS, emptySet())!!.toMutableSet()
                 // Msg.time 是 SendWorker 入库时间（收到短信后几秒内），10 分钟窗口足够覆盖广播路径
                 val since = Date(System.currentTimeMillis() - 10 * 60 * 1000L)
                 for (row in rows) {
                     if (row.id > maxId) maxId = row.id
                     if (row.type != 1) continue // 只要收件箱
+                    if (row.id <= claimedUpTo) continue // 已被守护进程认领
                     val fp = CipherUtils.md5(row.address + "\n" + row.body + "\n" + row.date)
                     if (fingerprints.contains(fp)) continue
                     // 广播路径已转发的，本 App 转发记录（Msg 表）里会有，直接跳过
@@ -172,6 +179,8 @@ class RootSmsService : Service() {
                     .putStringSet(KEY_FINGERPRINTS, fingerprints)
                     .putInt(KEY_FORWARDED, prefs.getInt(KEY_FORWARDED, 0) + forwarded)
                     .apply()
+                // 同步推进共享 last_id，让守护进程跳过本服务已认领的行
+                if (maxId > lastId) RootUtils.writeSharedLastId(maxId)
             }
             prefs.edit()
                 .putLong(KEY_LAST_POLL, System.currentTimeMillis())
@@ -292,6 +301,9 @@ class RootSmsService : Service() {
         }
 
         fun getStatusText(context: Context): String = statusText(context)
+
+        /** 本服务已见的最大短信 _id（DaemonInstaller 安装守护进程时做种子用） */
+        fun getLastId(context: Context): Long = statusPrefs(context).getLong(KEY_LAST_ID, 0)
 
         /** 设置页“测试 Root”用（调用方需在后台线程执行）：只检测 + 查库计数，不转发。 */
         fun testRootAndPoll(context: Context): String {

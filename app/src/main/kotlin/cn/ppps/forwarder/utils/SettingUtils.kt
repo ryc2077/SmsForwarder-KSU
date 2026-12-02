@@ -26,6 +26,9 @@ class SettingUtils private constructor() {
         //轮询只是兜底。旧版存的是秒级值（5/10/30/60），换新 key 后默认 30 分钟。
         var rootSmsFallbackIntervalMin: Int by SharedPreference(SP_ROOT_SMS_FALLBACK_INTERVAL_MIN, 30)
 
+        //是否安装了 Root 守护进程（KSU 模块）：独立进程，App 被杀/强停后仍继续转发
+        var enableRootDaemon: Boolean by SharedPreference(SP_ENABLE_ROOT_DAEMON, false)
+
         //是否转发通话
         var enablePhone: Boolean by SharedPreference(SP_ENABLE_PHONE, false)
 

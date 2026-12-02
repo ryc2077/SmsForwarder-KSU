@@ -391,6 +391,12 @@
     <string name="root_sms_interval_15m">15 分钟</string>
     <string name="root_sms_interval_30m">30 分钟</string>
     <string name="root_sms_interval_60m">60 分钟</string>
+    <string name="root_daemon_tips">Root 守护进程（KSU 模块）：独立进程，不属于 App，App 被划掉后台、甚至“强行停止”后仍继续转发；开机自动拉起。安装时从当前启用的 Webhook 通道取地址（存在手机 Root 才可读的配置里，不上传、不进仓库），首次安装立即生效。</string>
+    <string name="root_daemon_status_unknown">守护进程：未检测</string>
+    <string name="root_daemon_install">安装守护进程</string>
+    <string name="root_daemon_uninstall">卸载守护进程</string>
+    <string name="root_daemon_installing">正在安装守护进程…</string>
+    <string name="root_daemon_uninstalling">正在卸载守护进程…</string>
     <string name="sms_command">短信指令</string>
     <string name="sms_command_tips">根据短信指令开关对应功能，指令格式：smsf#功能名#动作名</string>
     <string name="close_to_earpiece_turn_off_screen">靠近听筒关屏</string>

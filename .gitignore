@@ -29,3 +29,6 @@
 /pic/*.vsdx
 /psd
 /pic/*.psd
+
+# KSU 守护进程 dex 与模块文件由 CI 现场生成（daemon/build-daemon.sh），不入库
+app/src/main/assets/ksu-daemon/

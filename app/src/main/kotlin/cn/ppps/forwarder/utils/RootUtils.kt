@@ -33,7 +33,7 @@ object RootUtils {
     )
 
     /** 执行 su -c 命令，返回 stdout；超时/非 0 退出/异常返回 null */
-    private fun runSuCommand(command: String, timeoutSec: Long = 15): String? {
+    fun runSuCommand(command: String, timeoutSec: Long = 15, quiet: Boolean = false): String? {
         return try {
             val process = ProcessBuilder("su", "-c", command)
                 .redirectErrorStream(true)
@@ -44,18 +44,98 @@ object RootUtils {
                     process.destroyForcibly()
                 } catch (_: Exception) {
                 }
-                Log.e(TAG, "su command timeout")
+                if (!quiet) Log.e(TAG, "su command timeout")
                 return null
             }
             val output = process.inputStream.bufferedReader().use { it.readText() }
             if (process.exitValue() != 0) {
-                Log.e(TAG, "su command exit=${process.exitValue()} output=$output")
+                if (!quiet) Log.e(TAG, "su command exit=${process.exitValue()} output=$output")
                 return null
             }
             output
         } catch (e: Exception) {
-            Log.e(TAG, "su command failed: ${e.message}")
+            if (!quiet) Log.e(TAG, "su command failed: ${e.message}")
             null
+        }
+    }
+
+    /** 以 stdin 管道给 su 命令喂数据（写文件用，不拼进 shell，避免注入/转义问题）；返回 exit code，失败返回 null */
+    fun runSuCommandWithInput(command: String, input: ByteArray, timeoutSec: Long = 60): Int? {
+        return try {
+            val process = ProcessBuilder("su", "-c", command)
+                .redirectErrorStream(true)
+                .start()
+            // 另起线程排空输出，防止管道堵死
+            val drain = Thread {
+                try {
+                    process.inputStream.bufferedReader().use { it.readText() }
+                } catch (_: Exception) {
+                }
+            }
+            drain.start()
+            process.outputStream.use { it.write(input); it.flush() }
+            val finished = process.waitFor(timeoutSec, TimeUnit.SECONDS)
+            if (!finished) {
+                try {
+                    process.destroyForcibly()
+                } catch (_: Exception) {
+                }
+                Log.e(TAG, "su input command timeout")
+                return null
+            }
+            drain.join(5000)
+            val code = process.exitValue()
+            if (code != 0) Log.e(TAG, "su input command exit=$code cmd=$command")
+            code
+        } catch (e: Exception) {
+            Log.e(TAG, "su input command failed: ${e.message}")
+            null
+        }
+    }
+
+    // App 与守护进程共用的 last_id：谁转过谁认领，对方不再重复发
+    const val SHARED_STATE_DIR = "/data/adb/smsforwarder-ksu"
+    const val SHARED_LAST_ID_FILE = "$SHARED_STATE_DIR/last_id"
+
+    /** 读共用的 last_id（文件不存在返回 0；静默，缺文件是正常情况） */
+    fun readSharedLastId(): Long {
+        return runSuCommand("cat $SHARED_LAST_ID_FILE 2>/dev/null", quiet = true)
+            ?.trim()?.toLongOrNull() ?: 0L
+    }
+
+    /** 写共用的 last_id（只写数字） */
+    fun writeSharedLastId(id: Long) {
+        runSuCommand("mkdir -p $SHARED_STATE_DIR && echo $id > $SHARED_LAST_ID_FILE", quiet = true)
+    }
+
+    /**
+     * 短信库当前最大 _id（安装守护进程时做种子，防止首次启动把整库历史全转一遍）。
+     * 流式只读第一行就停，不把全库输出读完。
+     */
+    fun getMaxSmsId(): Long {
+        return try {
+            val process = ProcessBuilder(
+                "su", "-c",
+                "content query --uri content://sms/inbox --projection _id --sort \"date DESC\""
+            ).redirectErrorStream(true).start()
+            var result = 0L
+            process.inputStream.bufferedReader().useLines { lines ->
+                for (line in lines) {
+                    val m = Regex("_id=(\\d+)").find(line)
+                    if (m != null) {
+                        result = m.groupValues[1].toLongOrNull() ?: 0L
+                        break
+                    }
+                }
+            }
+            try {
+                process.destroyForcibly()
+            } catch (_: Exception) {
+            }
+            result
+        } catch (e: Exception) {
+            Log.e(TAG, "getMaxSmsId failed: ${e.message}")
+            0L
         }
     }
 

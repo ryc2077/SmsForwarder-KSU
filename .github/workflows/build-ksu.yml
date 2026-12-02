@@ -36,6 +36,10 @@ jobs:
           keyPassword=$PASS
           EOF
 
+      # 编译 Root 守护进程 dex + 打包 KSU 模块文件进 APK assets
+      - name: Build daemon dex
+        run: bash daemon/build-daemon.sh
+
       # 打包 debug（无需正式签名，可直接安装）
       - name: Build debug APK with Gradle
         run: bash ./gradlew assembleDebug --stacktrace
