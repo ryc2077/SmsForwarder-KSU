@@ -6,7 +6,6 @@ import com.google.gson.Gson
 import cn.ppps.forwarder.core.Core
 import cn.ppps.forwarder.entity.setting.WebhookSetting
 import cn.ppps.forwarder.service.RootSmsService
-import kotlin.math.maxOf
 
 /**
  * Root 守护进程（KSU 模块）安装器。
@@ -96,7 +95,7 @@ object DaemonInstaller {
             RootUtils.runSuCommand("chmod 600 $CONF_FILE")
             // 3. 共享 last_id 做种子：取 App 已见最大值与短信库当前最大值里较大的那个，
             //    防止守护进程首次启动把整库历史全转一遍
-            val maxId = maxOf(RootSmsService.getLastId(context), RootUtils.getMaxSmsId())
+            val maxId = Math.max(RootSmsService.getLastId(context), RootUtils.getMaxSmsId())
             if (maxId > 0) RootUtils.writeSharedLastId(maxId)
             // 4. 立即拉起（首次不用重启；开机由模块 service.sh 拉起）
             RootUtils.runSuCommand("sh $MODULE_DIR/service.sh")

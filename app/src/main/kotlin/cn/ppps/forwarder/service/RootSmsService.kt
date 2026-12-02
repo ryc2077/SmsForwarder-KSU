@@ -36,7 +36,6 @@ import cn.ppps.forwarder.workers.SendWorker
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-import kotlin.math.maxOf
 
 /**
  * Root 读取短信库服务（KSU，事件触发版）。
@@ -137,7 +136,7 @@ class RootSmsService : Service() {
             }
             val prefs = statusPrefs()
             // 与守护进程共用 last_id：取两者较大值，守护进程认领过的行不再重复发
-            val lastId = maxOf(prefs.getLong(KEY_LAST_ID, 0), RootUtils.readSharedLastId())
+            val lastId = Math.max(prefs.getLong(KEY_LAST_ID, 0), RootUtils.readSharedLastId())
             val rows = RootUtils.queryNewSms(lastId)
             var maxId = lastId
             var forwarded = 0
