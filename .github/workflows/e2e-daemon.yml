@@ -19,19 +19,22 @@ on:
 
 jobs:
   e2e:
-    # macOS 跑模拟器：GitHub 的 Linux Runner 没有 KVM，模拟器只能软渲染，
-    # API 34 和 API 30（default 镜像、2G 内存、关 GPU）都试过，25 分钟都没
-    # 跑到 adb 上线（Timeout waiting for emulator to boot）。macOS 用
-    # Hypervisor.framework 硬件加速，1-2 分钟就能起来；本仓库是 public，
-    # Actions 分钟数免费，不用在意 macOS 10 倍计费。
-    # 注意：macos-15 是 Apple Silicon，模拟器必须用 arm64-v8a 镜像；
-    # App 安装包改用 universal（全 ABI 通吃），daemon.dex 与架构无关。
-    runs-on: macos-15
-    timeout-minutes: 45
-    # Runner 自带的 cmdline-tools 要求 JDK 17+，但本工程编译（AGP 7.2.2）
-    # 必须用 JDK 11；sdkmanager/avdmanager 本身给出了这个跳过检查的开关。
+    # Linux 跑模拟器：macOS 也试过——macos-14 直接报配置不支持
+    # （"macos-14-arm64-us-default is not supported"），macos-15 能进队
+    # 列但 15 分钟抢不到 Runner（"not acquired by Runner of type hosted
+    # even after multiple attempts"，arm64 容量不足）。所以还是用 Linux。
+    # 第 5、6 轮的真相：模拟器根本没启动——新版模拟器（37.3.10）拒绝
+    # -accel off，除非设 ANDROID_I_WANT_MY_TCG=yes；之前 25 分钟超时
+    # 不是启动慢，是进程一启动就退出了，adb 永远等不到设备。
+    # 本轮补上这个环境变量，TCG 软仿真就能真正开始启动。
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
     env:
+      # Runner 自带的 cmdline-tools 要求 JDK 17+，但本工程编译（AGP 7.2.2）
+      # 必须用 JDK 11；sdkmanager/avdmanager 本身给出了这个跳过检查的开关。
       SKIP_JDK_VERSION_CHECK: '1'
+      # 强制允许 TCG 软件 CPU 仿真（无 KVM 的 Linux Runner 必需）。
+      ANDROID_I_WANT_MY_TCG: 'yes'
     steps:
       - uses: actions/checkout@v4
 
@@ -145,20 +148,23 @@ jobs:
           echo "--- licenses (show output, do not discard) ---"
           yes | sdkmanager --licenses; echo "licenses exit=$?"
 
-      # 注意：GitHub 的 Linux Runner 没有 KVM，只能软渲染（-accel off），
-      # API 34 和 API 30（default 镜像、2G 内存、关 GPU）都试过，25 分钟都没
-      # 跑到 adb 上线（Timeout waiting for emulator to boot）。改走 macOS
-      # 硬件加速，这里回到 API 34 + google_apis，启动超时 10 分钟足够。
+      # 注意：GitHub 的 Linux Runner 没有 KVM，只能软渲染（-accel off）。
+      # 新版模拟器拒绝 -accel off，除非设 ANDROID_I_WANT_MY_TCG=yes
+      # （见 job 级 env）；第 5、6 轮就是没设它，模拟器一启动就退出，
+      # 25 分钟超时不是启动慢，是根本没在跑。
+      # 镜像用 API 30 + default（AOSP，同样是 userdebug，adb 默认 root）、
+      # 2G 内存、关 GPU；TCG 启动慢，超时放宽到 30 分钟。
       - name: E2E test on emulator
         uses: reactivecircus/android-emulator-runner@v2
         with:
-          api-level: 34
-          target: google_apis
-          arch: arm64-v8a
+          api-level: 30
+          target: default
+          arch: x86_64
           profile: Nexus 6
-          emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
+          ram-size: 2048
+          emulator-options: -no-snapshot-save -no-window -gpu off -noaudio -no-boot-anim
           disable-animations: true
-          emulator-boot-timeout: 600
+          emulator-boot-timeout: 1800
           script: bash e2e/daemon-e2e.sh
 
       - name: Upload E2E logs
