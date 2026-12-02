@@ -73,6 +73,11 @@ public class SmsDaemon {
     private static final Pattern ROW_PATTERN = Pattern.compile(
             "^_id=(\\d+), address=([^,]*), body=(.*), date=(\\d+), type=(\\d+), subscription_id=(-?\\d+)\\s*$",
             Pattern.DOTALL);
+    // 部分设备的短信库（短信 restricted 视图）没有 subscription_id 列，
+    // 查它会直接报 SQLiteException，整条查询失败——用不带这列的规则兜底。
+    private static final Pattern ROW_PATTERN_NO_SUB = Pattern.compile(
+            "^_id=(\\d+), address=([^,]*), body=(.*), date=(\\d+), type=(\\d+)\\s*$",
+            Pattern.DOTALL);
     private static final Pattern ID_PATTERN = Pattern.compile("_id=(\\d+)");
 
     private static class SmsRow {
@@ -93,6 +98,9 @@ public class SmsDaemon {
 
     private final Set<String> fingerprints = new LinkedHashSet<>();
     private volatile boolean stopRequested = false;
+    // 该设备短信库有没有 subscription_id 列：默认当作有（真机一般都有），
+    // 第一次查到 "no such column" 就永久改成无，之后不再带这列查。
+    private volatile boolean hasSubscriptionColumn = true;
 
     public static void main(String[] args) {
         new SmsDaemon().run();
@@ -422,18 +430,19 @@ public class SmsDaemon {
     /** 查 _id 大于 lastId 的收件箱短信，按 date 升序 */
     private List<SmsRow> queryNewSms(long lastId) {
         List<SmsRow> list = new ArrayList<>();
-        // 超时 90 秒：content 本身又是一个 app_process，冷启动就要时间；
-        // 真机约 1 秒就回，模拟器软仿真（TCG）下要 30-45 秒，15 秒根本不够
-        // （第 14 轮 E2E：每次都是 cmd timeout: content，一条也没查到）。
-        String output = execCmd(new String[]{
-                "content", "query", "--uri", "content://sms/inbox",
-                "--projection", "_id:address:body:date:type:subscription_id",
-                "--sort", "date ASC", "--where", "_id>" + lastId}, 90);
+        String output = queryInbox(lastId, hasSubscriptionColumn);
+        if (output != null && output.contains("no such column: subscription_id") && hasSubscriptionColumn) {
+            // 该设备没有 subscription_id 列：去掉这列重试一次，之后都按无该列查。
+            hasSubscriptionColumn = false;
+            log("no subscription_id column, retry without it");
+            output = queryInbox(lastId, false);
+        }
         if (output == null || output.contains("No result found")) return list;
+        Pattern rowPattern = hasSubscriptionColumn ? ROW_PATTERN : ROW_PATTERN_NO_SUB;
         for (String chunk : ROW_SPLIT.split(output)) {
             String text = chunk.trim();
             if (text.isEmpty()) continue;
-            Matcher m = ROW_PATTERN.matcher(text);
+            Matcher m = rowPattern.matcher(text);
             if (!m.matches()) continue;
             try {
                 SmsRow row = new SmsRow();
@@ -442,13 +451,26 @@ public class SmsDaemon {
                 row.body = m.group(3);
                 row.date = Long.parseLong(m.group(4));
                 row.type = Integer.parseInt(m.group(5));
-                row.subscriptionId = Integer.parseInt(m.group(6));
+                row.subscriptionId = hasSubscriptionColumn ? Integer.parseInt(m.group(6)) : -1;
                 list.add(row);
             } catch (Exception e) {
                 log("parse row failed: " + e.getMessage());
             }
         }
         return list;
+    }
+
+    private String queryInbox(long lastId, boolean withSubscription) {
+        String projection = withSubscription
+                ? "_id:address:body:date:type:subscription_id"
+                : "_id:address:body:date:type";
+        // 超时 90 秒：content 本身又是一个 app_process，冷启动就要时间；
+        // 真机约 1 秒就回，模拟器软仿真（TCG）下要 30-45 秒，15 秒根本不够
+        // （第 14 轮 E2E：每次都是 cmd timeout: content，一条也没查到）。
+        return execCmd(new String[]{
+                "content", "query", "--uri", "content://sms/inbox",
+                "--projection", projection,
+                "--sort", "date ASC", "--where", "_id>" + lastId}, 90);
     }
 
     /** 库里当前最大 _id（做种子用：只读第一行就停，不把全库输出读完） */
