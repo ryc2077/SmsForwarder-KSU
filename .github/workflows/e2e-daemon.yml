@@ -20,7 +20,7 @@ on:
 jobs:
   e2e:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     # Runner 自带的 cmdline-tools 要求 JDK 17+，但本工程编译（AGP 7.2.2）
     # 必须用 JDK 11；sdkmanager/avdmanager 本身给出了这个跳过检查的开关。
     env:
@@ -139,16 +139,21 @@ jobs:
           echo "--- licenses (show output, do not discard) ---"
           yes | sdkmanager --licenses; echo "licenses exit=$?"
 
+      # 注意：GitHub 的 Linux Runner 没有 KVM，只能软渲染（-accel off），
+      # API 34 + google_apis 镜像 15 分钟都没跑到 adb 上线（Timeout waiting
+      # for emulator to boot）。改用更轻的组合：API 30 + default 镜像（AOSP，
+      # 同样是 userdebug，adb 默认 root）、2G 内存、关 GPU，启动超时放宽到 25 分钟。
       - name: E2E test on emulator
         uses: reactivecircus/android-emulator-runner@v2
         with:
-          api-level: 34
-          target: google_apis
+          api-level: 30
+          target: default
           arch: x86_64
           profile: Nexus 6
-          emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
+          ram-size: 2048
+          emulator-options: -no-snapshot-save -no-window -gpu off -noaudio -no-boot-anim
           disable-animations: true
-          emulator-boot-timeout: 900
+          emulator-boot-timeout: 1500
           script: bash e2e/daemon-e2e.sh
 
       - name: Upload E2E logs
