@@ -111,7 +111,7 @@ public class SmsDaemon {
                 new File(PID_FILE).delete();
             }
         }));
-        log("daemon started pid=" + ProcessHandle.current().pid());
+        log("daemon started pid=" + myPid());
 
         // 等配置出现（模块装完、App 还没写配置时先等着，不退出）
         while (!loadConf()) {
@@ -316,11 +316,22 @@ public class SmsDaemon {
         return false;
     }
 
+    // Android 没有 java.lang.ProcessHandle（Java 9 的 API，libcore 里根本没有），
+    // 用它会在启动时直接 NoClassDefFoundError 崩掉（第 13 轮 E2E 的 crash 日志
+    // 已证实）。/proc/self 是 Linux 通用办法，不依赖任何 Android API。
+    private static long myPid() {
+        try {
+            return Long.parseLong(new File("/proc/self").getCanonicalFile().getName());
+        } catch (Exception e) {
+            return -1;
+        }
+    }
+
     private void writePid() {
         try {
             FileWriter w = new FileWriter(new File(PID_FILE), false);
             try {
-                w.write(Long.toString(ProcessHandle.current().pid()));
+                w.write(Long.toString(myPid()));
             } finally {
                 w.close();
             }
