@@ -19,8 +19,15 @@ on:
 
 jobs:
   e2e:
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
+    # macOS 跑模拟器：GitHub 的 Linux Runner 没有 KVM，模拟器只能软渲染，
+    # API 34 和 API 30（default 镜像、2G 内存、关 GPU）都试过，25 分钟都没
+    # 跑到 adb 上线（Timeout waiting for emulator to boot）。macOS 用
+    # Hypervisor.framework 硬件加速，1-2 分钟就能起来；本仓库是 public，
+    # Actions 分钟数免费，不用在意 macOS 10 倍计费。
+    # 注意：macos-14 是 Apple Silicon，模拟器必须用 arm64-v8a 镜像；
+    # App 安装包改用 universal（全 ABI 通吃），daemon.dex 与架构无关。
+    runs-on: macos-14
+    timeout-minutes: 45
     # Runner 自带的 cmdline-tools 要求 JDK 17+，但本工程编译（AGP 7.2.2）
     # 必须用 JDK 11；sdkmanager/avdmanager 本身给出了这个跳过检查的开关。
     env:
@@ -89,7 +96,7 @@ jobs:
         if: steps.get-apk.outputs.apk_source == 'build'
         run: bash ./gradlew assembleDebug --stacktrace
 
-      # 从 APK 里取出 daemon.dex；模拟器装 x86_64 包（有就用它，否则用 universal）
+      # 从 APK 里取出 daemon.dex；模拟器装 universal 包（全 ABI 通吃，x86_64/arm64 都能装）
       - name: Prepare daemon.dex and emulator APK
         run: |
           set -e
@@ -99,8 +106,7 @@ jobs:
             APP_APK="${{ steps.get-apk.outputs.app_apk }}"
           else
             ARM64_APK=$(ls app/build/outputs/apk/debug/*arm64-v8a*debug.apk | head -1)
-            APP_APK=$(ls app/build/outputs/apk/debug/*x86_64*debug.apk | head -1)
-            [ -n "$APP_APK" ] || APP_APK=$(ls app/build/outputs/apk/debug/*universal*debug.apk | head -1)
+            APP_APK=$(ls app/build/outputs/apk/debug/*universal*debug.apk | head -1)
           fi
           echo "arm64_apk=$ARM64_APK"
           echo "app_apk=$APP_APK"
@@ -140,20 +146,19 @@ jobs:
           yes | sdkmanager --licenses; echo "licenses exit=$?"
 
       # 注意：GitHub 的 Linux Runner 没有 KVM，只能软渲染（-accel off），
-      # API 34 + google_apis 镜像 15 分钟都没跑到 adb 上线（Timeout waiting
-      # for emulator to boot）。改用更轻的组合：API 30 + default 镜像（AOSP，
-      # 同样是 userdebug，adb 默认 root）、2G 内存、关 GPU，启动超时放宽到 25 分钟。
+      # API 34 和 API 30（default 镜像、2G 内存、关 GPU）都试过，25 分钟都没
+      # 跑到 adb 上线（Timeout waiting for emulator to boot）。改走 macOS
+      # 硬件加速，这里回到 API 34 + google_apis，启动超时 10 分钟足够。
       - name: E2E test on emulator
         uses: reactivecircus/android-emulator-runner@v2
         with:
-          api-level: 30
-          target: default
-          arch: x86_64
+          api-level: 34
+          target: google_apis
+          arch: arm64-v8a
           profile: Nexus 6
-          ram-size: 2048
-          emulator-options: -no-snapshot-save -no-window -gpu off -noaudio -no-boot-anim
+          emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
           disable-animations: true
-          emulator-boot-timeout: 1500
+          emulator-boot-timeout: 600
           script: bash e2e/daemon-e2e.sh
 
       - name: Upload E2E logs
