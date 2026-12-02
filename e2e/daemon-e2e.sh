@@ -19,14 +19,14 @@ fail() { echo "E2E FAIL: $*"; FAIL=1;}
 finish() {
 echo "=== pulling daemon.log ==="
 adb pull /data/adb/smsforwarder-ksu/daemon.log "$DAEMON_LOG" 2>/dev/null || echo "(daemon.log not found)"
-if [ -f "$DAEMON_LOG"]; then
+if [ -f "$DAEMON_LOG" ]; then
 echo "--- daemon trigger mode (WatchService vs polling fallback) ---"
 grep -E "WatchService|watching" "$DAEMON_LOG" || echo "(no WatchService line in log)"
 echo "--- daemon.log tail ---"
 tail -n 30 "$DAEMON_LOG"
 fi
-[ -n "$SERVER_PID"] && kill "$SERVER_PID" 2>/dev/null || true
-if [ "$FAIL" -eq 0]; then echo "E2E RESULT: PASS"; else echo "E2E RESULT: FAIL"; fi
+[ -n "$SERVER_PID" ] && kill "$SERVER_PID" 2>/dev/null || true
+if [ "$FAIL" -eq 0 ]; then echo "E2E RESULT: PASS"; else echo "E2E RESULT: FAIL"; fi
 exit "$FAIL"
 }
 trap finish EXIT
@@ -34,12 +34,12 @@ trap finish EXIT
 daemon_alive() {
 local pid
 pid=$(adb shell cat /data/adb/smsforwarder-ksu/daemon.pid 2>/dev/null | tr -d '\r' | tr -d ' ')
-[ -n "$pid"] && adb shell "[ -d /proc/$pid]" 2>/dev/null
+[ -n "$pid" ] && adb shell "[ -d /proc/$pid ]" 2>/dev/null
 }
 
 wait_for_log() { # $1=pattern $2=timeout_sec
 local pattern="$1" timeout="$2" waited=0
-while [ "$waited" -lt "$timeout"]; do
+while [ "$waited" -lt "$timeout" ]; do
 if adb shell cat /data/adb/smsforwarder-ksu/daemon.log 2>/dev/null | grep -q "$pattern"; then
 return 0
 fi
@@ -51,8 +51,11 @@ return 1
 
 echo "=== 1. start capture server on:$PORT ==="
 rm -f "$CAPTURE_LOG"
-python3 e2e/capture_server.py "$PORT" "$CAPTURE_LOG" &
+# 输出重定向到文件，不继承脚本的 tee 管道：否则后台的抓包服务器一直占着
+# 管道，脚本退出后 Runner 还要等管道关闭，job 会空转到超时（第 8 轮的教训）。
+python3 e2e/capture_server.py "$PORT" "$CAPTURE_LOG" > /tmp/e2e-server.log 2>&1 &
 SERVER_PID=$!
+disown "$SERVER_PID" 2>/dev/null || true
 for i in $(seq 1 15); do
 curl -fsS "http://127.0.0.1:$PORT/__ping" >/dev/null 2>&1 && break
 sleep 1
@@ -65,6 +68,11 @@ adb root
 adb wait-for-device
 adb shell "mkdir -p /data/adb/modules/smsforwarder-daemon /data/adb/smsforwarder-ksu"
 adb push /tmp/e2e/daemon.dex /data/adb/modules/smsforwarder-daemon/daemon.dex || { fail "push daemon.dex"; exit 1;}
+# service.sh / module.prop 也要推过去：第 8 轮只推了 dex 和 conf，service.sh
+# 不存在，守护进程根本没拉起来。模块文件直接用仓库里的（与 APK assets 里的
+# 是同一份，build-daemon.sh 就是从 daemon/module/ 拷进 assets 的）。
+adb push daemon/module/service.sh /data/adb/modules/smsforwarder-daemon/service.sh || { fail "push service.sh"; exit 1;}
+adb push daemon/module/module.prop /data/adb/modules/smsforwarder-daemon/module.prop || { fail "push module.prop"; exit 1;}
 cat > /tmp/e2e-daemon.conf <<EOF
 webhook_url=http://10.0.2.2:$PORT/sms
 method=POST
@@ -72,7 +80,7 @@ device_mark=e2e-test
 poll_sec=10
 EOF
 adb push /tmp/e2e-daemon.conf /data/adb/smsforwarder-ksu/daemon.conf || { fail "push daemon.conf"; exit 1;}
-adb shell "chmod 755 /data/adb/modules/smsforwarder-daemon/daemon.dex; chmod 600 /data/adb/smsforwarder-ksu/daemon.conf"
+adb shell "chmod 755 /data/adb/modules/smsforwarder-daemon/daemon.dex /data/adb/modules/smsforwarder-daemon/service.sh; chmod 600 /data/adb/smsforwarder-ksu/daemon.conf"
 
 echo "=== 3. start daemon via service.sh (production command) ==="
 adb shell "sh /data/adb/modules/smsforwarder-daemon/service.sh"

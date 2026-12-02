@@ -28,7 +28,7 @@ jobs:
     # 不是启动慢，是进程一启动就退出了，adb 永远等不到设备。
     # 本轮补上这个环境变量，TCG 软仿真就能真正开始启动。
     runs-on: ubuntu-latest
-    timeout-minutes: 75
+    timeout-minutes: 60
     env:
       # Runner 自带的 cmdline-tools 要求 JDK 17+，但本工程编译（AGP 7.2.2）
       # 必须用 JDK 11；sdkmanager/avdmanager 本身给出了这个跳过检查的开关。
@@ -174,6 +174,7 @@ jobs:
           name: e2e-daemon-logs
           path: |
             /tmp/e2e-capture.log
+            /tmp/e2e-server.log
             /tmp/e2e-daemon.log
             /tmp/e2e-script.log
           if-no-files-found: warn
