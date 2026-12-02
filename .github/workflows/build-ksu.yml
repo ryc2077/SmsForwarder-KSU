@@ -21,7 +21,22 @@ jobs:
           java-version: '11'
           java-package: jdk
 
-      # 打包 debug（无需签名，可直接安装）
+      # 生成本地 debug 签名（app/build.gradle 要求 keystore/keystore.properties，
+      # 上游从 pppscn/keystore 私有仓库取，本 fork 改为每次随机生成一个临时 keystore；
+      # 因此每次构建的签名都不同，更新时需卸载重装）
+      - name: Generate debug keystore
+        run: |
+          mkdir -p keystore
+          PASS=$(openssl rand -hex 8)
+          keytool -genkeypair -keystore keystore/ksu-debug.keystore -alias ksu -keyalg RSA -keysize 2048 -validity 10000 -storepass "$PASS" -keypass "$PASS" -dname "CN=SmsForwarder-KSU, O=SmsForwarder-KSU, C=CN" -noprompt
+          cat > keystore/keystore.properties <<EOF
+          storeFile=../keystore/ksu-debug.keystore
+          storePassword=$PASS
+          keyAlias=ksu
+          keyPassword=$PASS
+          EOF
+
+      # 打包 debug（无需正式签名，可直接安装）
       - name: Build debug APK with Gradle
         run: bash ./gradlew assembleDebug --stacktrace
 
