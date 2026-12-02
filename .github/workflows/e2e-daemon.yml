@@ -21,6 +21,10 @@ jobs:
   e2e:
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    # Runner 自带的 cmdline-tools 要求 JDK 17+，但本工程编译（AGP 7.2.2）
+    # 必须用 JDK 11；sdkmanager/avdmanager 本身给出了这个跳过检查的开关。
+    env:
+      SKIP_JDK_VERSION_CHECK: '1'
     steps:
       - uses: actions/checkout@v4
 
