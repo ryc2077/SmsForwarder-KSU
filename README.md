@@ -26,7 +26,8 @@
 - 新增 `Root 读取短信库（KSU）`开关（通用设置 → 转发短信广播下方）：短信库变化事件触发读取（800ms 防抖合并），兜底补扫间隔 15/30/60 分钟（默认 30 分钟）、Root 状态显示、“测试 Root”按钮。服务启动时先补扫一次；前台服务常驻通知保留，进程活着监听才有效。
 - 新增前台服务 `RootSmsService` + `RootUtils`（`su -c id` 检测 Root，`su -c content query` 查短信库；命令里只拼数字，短信内容不拼进 shell 命令）。
 - 去重（三层）：只处理 `_id` 大于已见最大值的行；查本 App 转发记录（Msg 表）跳过广播已转发的；本地指纹集合（最近 200 条）防重复入队。广播和 Root 两条路同时开也不会重复发。
-- 包名改为 `cn.ppps.forwarder.ksu`（可与原版共存，见下），桌面显示名改为“短信转发器 KSU”；版本号 `3.5.1-ksu-coexist-ev-daemon.261202`、versionCode 60。
+- 包名改为 `cn.ppps.forwarder.ksu`（可与原版共存，见下），桌面显示名改为“短信转发器 KSU”；版本号 `3.5.1-ksu-coexist-ev-daemon-fix1`、versionCode 61。
+- 修复（2026-12-03）：通用设置页里“测试 Root”“安装守护进程”“卸载守护进程”三个按钮之前只设了白色文字、没设背景色，在白卡片上完全看不见（按钮实际存在、可点击，只是在截图里“守护进程：未安装”下方留了一块空白）。现已给三个按钮加上与原版按钮一致的背景色（`sb_color_unpressed=colorStart` + 白色涟漪），白字落在青色按钮上正常可见。
 
 **Root 守护进程（新增，App 被杀后仍转发）：** 常规自启 + WorkManager 防不住设置里的“强行停止”，所以加了一个独立的 Root 守护进程：一个极小的 Java 程序（`daemon/src/ksu/daemon/SmsDaemon.java`，Actions 里用 javac + d8 编成 dex），由 KSU 模块（`/data/adb/modules/smsforwarder-daemon/`，含 module.prop / service.sh / daemon.dex）在开机时拉起，以 Root 身份运行，不属于 App 进程——App 被划掉后台、甚至“强行停止”后，它仍在后台读短信库、向 Webhook 转发。触发方式与 App 内 Root 读取一样是事件驱动（inotify 监听短信库目录，WatchService 不可用时退到 30 秒轮询），启动先补扫一次；发送失败重试 3 次（间隔 0/5/15 秒），3 次都失败也不丢弃——该条不推进共享 last_id，下次扫描（新短信触发或 30 秒兜底轮询）会重发；日志写 `/data/adb/smsforwarder-ksu/daemon.log`（只记发件人、_id 和结果，不记短信正文）。
 - 安装：通用设置 → Root 读取短信库下方，点“安装守护进程”。安装时从当前启用的 Webhook 通道取地址，写到手机上仅 Root 可读的 `/data/adb/smsforwarder-ksu/daemon.conf`（不上传、不进仓库）；首次安装立即生效，不用重启；开机由模块 service.sh 自动拉起。点“卸载守护进程”可卸载（模块已删，如需彻底清理请重启手机）。
