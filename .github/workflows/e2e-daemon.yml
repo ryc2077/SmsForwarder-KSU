@@ -11,8 +11,12 @@ name: E2E Daemon
 #
 # 断言（缺一不可）：① 抓包日志出现一次 POST，from=10086、content 含验证码、
 # timestamp 有值；② 60 秒静默窗口内没有重复 POST；③ 守护进程全程活着。
-# 加分项：装上 APK 再 am force-stop 强停 App，换一条验证码重发，守护进程
-# 在 App 被杀后照样转发——这正是用户要的核心能力。
+# 强停断言（必过项，不是加分项）：守护进程必须经 App 的 cgroup 内拉起
+# （e2e/launch-in-app-cgroup.sh；模拟器上没有 KSU 的 su，run-as 调 su
+# 也会被 AOSP 的 su 拒绝，改由 root 把启动进程写进 App 的 cgroup.procs，
+# 初始条件与真机完全相同），再 am force-stop 强停 App，换一条验证码重发，
+# 守护进程在 App 被杀后照样转发——这正是用户要的核心能力。直接从 adb shell
+# 拉起的路径不再作为“强停后仍转发”的证据（它本来就不在 App 的组里）。
 
 on:
   workflow_dispatch:

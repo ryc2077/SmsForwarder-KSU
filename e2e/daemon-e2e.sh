@@ -2,7 +2,10 @@
 # E2E: 模拟器收到短信 -> KSU Root 守护进程 POST 到抓包服务器。
 #
 # 在 GitHub Runner 宿主机上跑（android-emulator-runner 的 script），不是在模拟器里跑。
-# 守护进程按生产方式拉起：service.sh 里那条 app_process 命令原样照抄。
+# 守护进程按生产方式拉起：service.sh 里那条 app_process 命令原样照抄，
+# 但必须从 App 的 cgroup 里启动（见第 3 步的 launch-in-app-cgroup.sh），
+# 否则 force-stop 的测试没有意义——直接从 adb shell 拉起的守护进程本来
+# 就不在 App 的组里，强停根本杀不到它。
 # 抓包服务器只记 POST，不碰真实服务端；daemon.conf 里的 Webhook 是
 # http://10.0.2.2:<端口>/sms（模拟器访问宿主机的固定地址）。
 set -u
@@ -87,14 +90,22 @@ EOF
 adb push /tmp/e2e-daemon.conf /data/adb/smsforwarder-ksu/daemon.conf || { fail "push daemon.conf"; exit 1;}
 adb shell "chmod 755 /data/adb/modules/smsforwarder-daemon/daemon.dex /data/adb/modules/smsforwarder-daemon/service.sh; chmod 600 /data/adb/smsforwarder-ksu/daemon.conf"
 
-echo "=== 3. start daemon via service.sh (production command) ==="
+echo "=== 3. install App, launch it, start daemon INSIDE the App's cgroup ==="
+# 守护进程必须从 App 的 cgroup 里启动，才算复现真机安装路径（App 经 su 拉起
+# service.sh，子进程继承 App 的 cgroup）。模拟器上没有 KSU 的 su，run-as 调
+# su 也会被 AOSP 的 su 拒绝，所以用 e2e/launch-in-app-cgroup.sh：root 把自己
+# 写进 App 的 cgroup.procs 再 exec service.sh，初始条件完全相同。
+adb install -r /tmp/e2e/app.apk || { fail "adb install app.apk"; exit 1;}
+adb shell monkey -p cn.ppps.forwarder.ksu -c android.intent.category.LAUNCHER 1 || { fail "launch App"; exit 1;}
+sleep 5
 adb shell "ls -l /system/bin/app_process*" || { fail "app_process missing"; exit 1; }
 echo "--- pre-flight: can app_process even run on this emulator? ---"
 adb shell "cat /proc/meminfo | head -4"
 # 注意：不要用不存在的类测 runtime——ART 在 JNI 注册阶段找不到类会直接
 # abort（SIGABRT，第 13 轮已证实），那是 ART 的固有行为，不是 bug。
 # runtime 能不能起来，由下面 service.sh + daemon_alive 直接证明。
-adb shell "sh /data/adb/modules/smsforwarder-daemon/service.sh"
+adb push e2e/launch-in-app-cgroup.sh /data/local/tmp/launch-in-app-cgroup.sh || { fail "push launcher wrapper"; exit 1;}
+adb shell "sh /data/local/tmp/launch-in-app-cgroup.sh" || { fail "launch-in-app-cgroup.sh failed"; exit 1;}
 # TCG 下 app_process 启动很慢（第 9 轮 30 秒就判死刑，daemon.log 还是空的，
 # 说明 JVM 还没跑到 main），等 180 秒，每 5 秒查一次 pid。
 echo "waiting for daemon to come up (TCG is slow, up to 180s)..."
@@ -124,6 +135,18 @@ if [ "$ALIVE" -eq 0 ]; then
 fi
 echo "daemon alive: pid=$(adb shell cat /data/adb/smsforwarder-ksu/daemon.pid | tr -d '\r')"
 wait_for_log "daemon started" 60 || { fail "daemon.log has no 'daemon started'"; exit 1;}
+echo "--- assert cgroup escape: daemon must have moved out of the App's cgroup ---"
+wait_for_log "moved out of app cgroup" 60 || { fail "daemon did not escape app cgroup (no 'moved out of app cgroup' in daemon.log)"; exit 1;}
+APP_UID=$(adb shell "stat -c %u /data/data/cn.ppps.forwarder.ksu" 2>/dev/null | tr -d '\r')
+DAEMON_PID=$(adb shell cat /data/adb/smsforwarder-ksu/daemon.pid | tr -d '\r' | tr -d ' ')
+[ -n "$APP_UID" ] && [ -n "$DAEMON_PID" ] || { fail "cannot determine app uid / daemon pid for cgroup check"; exit 1;}
+if adb shell "cat /proc/$DAEMON_PID/cgroup" 2>/dev/null | grep -q "uid_$APP_UID"; then
+  echo "--- daemon cgroup (still in App cgroup!) ---"
+  adb shell "cat /proc/$DAEMON_PID/cgroup"
+  fail "daemon still in App cgroup after escape (uid_$APP_UID in /proc/$DAEMON_PID/cgroup)"
+  exit 1
+fi
+echo "daemon escaped App cgroup (uid_$APP_UID not in its cgroup)"
 echo "--- daemon.log so far ---"
 adb shell cat /data/adb/smsforwarder-ksu/daemon.log
 
@@ -138,8 +161,7 @@ python3 e2e/check_posts.py --log "$CAPTURE_LOG" --expect "10086:123456" --wait 5
 daemon_alive || { fail "daemon died after SMS 1"; exit 1;}
 echo "no duplicates, daemon still alive"
 
-echo "=== 6. bonus: install App, force-stop it, send SMS 2 ==="
-adb install -r /tmp/e2e/app.apk || { fail "adb install app.apk"; exit 1;}
+echo "=== 6. force-stop App, send SMS 2 (daemon must survive — required, not bonus) ==="
 adb shell am force-stop cn.ppps.forwarder.ksu
 adb emu sms send 10086 "您的验证码是 654321" || { fail "adb emu sms send #2 failed"; exit 1;}
 echo "waiting for POST #2 (daemon must forward with App force-stopped)..."

@@ -17,6 +17,13 @@ fi
 [ -f "$DEX" ] || exit 1
 mkdir -p "$STATE_DIR"
 
-# 后台拉起守护进程（独立进程，不依赖 App；输出进 daemon.log）
-nohup sh -c "CLASSPATH=$DEX app_process /system/bin ksu.daemon.SmsDaemon >> '$LOG_FILE' 2>&1" >/dev/null 2>&1 &
+# 后台拉起守护进程（独立进程，不依赖 App；输出进 daemon.log）。
+# 必须用 setsid 新开会话：App 经 su 拉起时守护进程会留在 App 的进程组/会话里，
+# 强行停止按 UID 杀组会连带杀掉它；setsid 让它脱离 App 的会话（cgroup 逃逸
+# 由守护进程自己在启动时做，见 SmsDaemon.escapeAppCgroup）。
+if command -v setsid >/dev/null 2>&1; then
+  setsid sh -c "CLASSPATH=$DEX app_process /system/bin ksu.daemon.SmsDaemon >> '$LOG_FILE' 2>&1" >/dev/null 2>&1 &
+else
+  nohup sh -c "CLASSPATH=$DEX app_process /system/bin ksu.daemon.SmsDaemon >> '$LOG_FILE' 2>&1" >/dev/null 2>&1 &
+fi
 exit 0

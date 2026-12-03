@@ -32,6 +32,7 @@
 **Root 守护进程（新增，App 被杀后仍转发）：** 常规自启 + WorkManager 防不住设置里的“强行停止”，所以加了一个独立的 Root 守护进程：一个极小的 Java 程序（`daemon/src/ksu/daemon/SmsDaemon.java`，Actions 里用 javac + d8 编成 dex），由 KSU 模块（`/data/adb/modules/smsforwarder-daemon/`，含 module.prop / service.sh / daemon.dex）在开机时拉起，以 Root 身份运行，不属于 App 进程——App 被划掉后台、甚至“强行停止”后，它仍在后台读短信库、向 Webhook 转发。触发方式与 App 内 Root 读取一样是事件驱动（inotify 监听短信库目录，WatchService 不可用时退到 30 秒轮询），启动先补扫一次；发送失败重试 3 次（间隔 0/5/15 秒），3 次都失败也不丢弃——该条不推进共享 last_id，下次扫描（新短信触发或 30 秒兜底轮询）会重发；日志写 `/data/adb/smsforwarder-ksu/daemon.log`（只记发件人、_id 和结果，不记短信正文）。
 - 安装：通用设置 → Root 读取短信库下方，点“安装守护进程”。安装时从当前启用的 Webhook 通道取地址，写到手机上仅 Root 可读的 `/data/adb/smsforwarder-ksu/daemon.conf`（不上传、不进仓库）；首次安装立即生效，不用重启；开机由模块 service.sh 自动拉起。点“卸载守护进程”可卸载（模块已删，如需彻底清理请重启手机）。
 - 去重：守护进程与 App 共用 `/data/adb/smsforwarder-ksu/last_id`，谁转过谁认领；守护进程扫描前还会等 3 秒，让还活着的 App 先认领。极少数情况下（两者同一秒扫到同一条）仍可能重复一条，无害。
+- 修复（2026-12-03）：之前守护进程是经 su 从 App 进程内拉起的，留在 App 的 cgroup 里，设置里“强行停止”按 UID 杀整个 cgroup 时会被连带杀掉（模拟器 E2E 没测出来，因为那次守护进程是经 adb shell 在 App 的组之外启动的）。现 service.sh 用 setsid 新开会话拉起，守护进程在 main() 最开头把自己移进根 cgroup（优先 /sys/fs/cgroup/cgroup.procs，v1 设备逐个控制器根目录都移），强停不再波及。
 - 注意：守护进程只能读到已落进系统短信库的短信，走 5G 消息（RCS）通道的仍读不到；每次构建签名随机，KSU 版自己更新仍需卸载重装（守护进程模块不受影响，但重装 App 后需重新点“安装守护进程”）。
 
 **安装（与原版共存，不用卸载原版）：**

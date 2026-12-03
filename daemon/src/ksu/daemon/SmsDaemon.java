@@ -36,6 +36,10 @@ import java.util.regex.Pattern;
  *
  * 由 KSU 模块在开机时拉起（service.sh），或由 App 点“安装守护进程”后立即拉起。
  * App 被划掉后台、甚至在设置里“强行停止”后，本进程不受影响，继续转发短信。
+ * 强行停止是按 UID 杀整个 cgroup：本进程虽以 root 运行，但从 App 进程内拉起时
+ * 仍留在 App 的 cgroup 里，会被连带杀掉。所以 service.sh 用 setsid 新开会话拉起，
+ * 且本进程在 main() 最开头就把自己移进根 cgroup（escapeAppCgroup），彻底脱离
+ * App 的组。
  *
  * 工作方式：
  * - 监听系统短信库目录（inotify，java.nio.file.WatchService）：库文件一变就触发扫描，
@@ -103,7 +107,63 @@ public class SmsDaemon {
     private volatile boolean hasSubscriptionColumn = true;
 
     public static void main(String[] args) {
+        // 第一件事：把自己移出 App 的 cgroup（见下），再干别的——
+        // 写 daemon.pid 的必须是 app_process 本身的 pid（myPid()，/proc/self），
+        // 逃逸用的也是同一个 pid。
+        escapeAppCgroup();
         new SmsDaemon().run();
+    }
+
+    /**
+     * 把自己移出 App 的 cgroup，移进根 cgroup。
+     * 强行停止是按 UID 杀整个 cgroup：守护进程虽以 root 运行，但从 App 进程内
+     * （su）拉起时仍留在 App 的 cgroup 里，会被连带杀掉。把自己的 pid 写进
+     * 根 cgroup 的 cgroup.procs 即可脱离（写 cgroup.procs 会移动整个线程组）。
+     * 优先写 /sys/fs/cgroup/cgroup.procs（cgroup v2 根），失败再试
+     * /dev/cgroup/cgroup.procs；这两条都不存在时（cgroup v1 设备，如 API 30
+     * 模拟器：/sys/fs/cgroup 下没有统一的 cgroup.procs，只有各控制器的
+     * 子目录），再逐个控制器根目录都移出去——强行停止按 UID 杀组用的是其中
+     * 某一个控制器，全部移出才保险。写失败只记一行日志，绝不退出。
+     */
+    private static void escapeAppCgroup() {
+        long pid = myPid();
+        if (pid <= 0) return;
+        String[] primary = {"/sys/fs/cgroup/cgroup.procs", "/dev/cgroup/cgroup.procs"};
+        for (String path : primary) {
+            if (writePidToCgroup(path, pid)) {
+                log("moved out of app cgroup to " + path + " pid=" + pid);
+                return;
+            }
+        }
+        int moved = 0;
+        for (String base : new String[]{"/sys/fs/cgroup", "/dev/cgroup"}) {
+            File[] subs = new File(base).listFiles();
+            if (subs == null) continue;
+            for (File sub : subs) {
+                if (sub.isDirectory() && writePidToCgroup(sub.getAbsolutePath() + "/cgroup.procs", pid)) {
+                    moved++;
+                }
+            }
+        }
+        if (moved > 0) {
+            log("moved out of app cgroup (v1 controllers: " + moved + " hierarchies) pid=" + pid);
+        } else {
+            log("cgroup escape failed (still in app cgroup, force-stop may kill daemon)");
+        }
+    }
+
+    private static boolean writePidToCgroup(String path, long pid) {
+        try {
+            FileWriter w = new FileWriter(new File(path), false);
+            try {
+                w.write(Long.toString(pid));
+            } finally {
+                w.close();
+            }
+            return true;
+        } catch (Exception ignored) {
+            return false;
+        }
     }
 
     private void run() {
