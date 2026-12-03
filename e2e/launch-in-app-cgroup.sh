@@ -10,6 +10,12 @@
 # shell/root 用户），所以不用 run-as + su：改用 root 直接把本进程写进
 # App 的 cgroup.procs，初始条件完全相同。
 #
+# 模拟器上 cgroup 的挂载点/路径格式因版本而异（v2 统一层级、v1 各控制器
+# 分层），所以不硬编码路径：先从 /proc/mounts 找出所有 cgroup/cgroup2
+# 挂载点，再按 /proc/<app-pid>/cgroup 里的路径逐个直接试写（不先判 -w，
+# -w 在某些挂载上会误判），写进哪个就说明进了 App 的组。失败时先打印
+# 诊断信息（id、App 的 cgroup、挂载点）再退出，方便在日志里定位。
+#
 # 用法：先装好 App 并启动它，再执行：
 #   adb shell "sh /data/local/tmp/launch-in-app-cgroup.sh"
 # 本脚本最后 exec service.sh（同一 pid，仍在 App 的组里）。
@@ -30,22 +36,46 @@ if [ -z "$APP_PID" ]; then
 fi
 echo "app pid=$APP_PID"
 
+echo "--- cgroup diagnostics (id / app cgroup / mounts) ---"
+id
+cat /proc/$APP_PID/cgroup
+awk '$3 ~ /^cgroup/ {print "mount:", $2, $3}' /proc/mounts
+ls /sys/fs/cgroup 2>/dev/null | head -20
+ls /dev/cgroup 2>/dev/null | head -20
+
 ME=$$
 MOVED=0
-# /proc/<pid>/cgroup 每行格式：层级:控制器:路径
-for line in $(cat /proc/$APP_PID/cgroup); do
-  hier=${line%%:*}
-  rest=${line#*:}
-  ctrls=${rest%%:*}
-  path=${rest#*:}
-  [ -n "$path" ] || continue
-  first_ctrl=${ctrls%%,*}
-  for procs in "/sys/fs/cgroup$path/cgroup.procs" "/sys/fs/cgroup/$first_ctrl$path/cgroup.procs" "/dev/cgroup$path/cgroup.procs" "/dev/cgroup/$first_ctrl$path/cgroup.procs"; do
-    if [ -w "$procs" ]; then
-      if echo "$ME" > "$procs" 2>/dev/null; then
-        echo "moved $$ into $procs"
-        MOVED=1
-      fi
+
+try_one() {
+  # $1 = cgroup.procs 候选路径；存在才直接试写（不先判 -w，-w 在某些挂载上会误判），
+  # 写成功返回 0
+  if [ -e "$1" ]; then
+    if echo "$ME" > "$1" 2>/dev/null; then
+      echo "moved $$ into $1"
+      return 0
+    fi
+    echo "write failed (exists but not writable?): $1"
+  fi
+  return 1
+}
+
+# 候选挂载点：先读 /proc/mounts 找真实挂载（v2 统一层级、v1 各控制器分层、
+# 挂载点可能是 /sys/fs/cgroup 也可能是 /dev/cgroup，甚至别的路径），
+# 再补两个常见硬编码路径兜底。
+MNTS="$(awk '$3 ~ /^cgroup/ {print $2}' /proc/mounts)"
+for mnt in $MNTS /sys/fs/cgroup /dev/cgroup; do
+  [ "$MOVED" -eq 1 ] && break
+  # /proc/<pid>/cgroup 每行格式：层级:控制器:路径
+  for line in $(cat /proc/$APP_PID/cgroup); do
+    [ "$MOVED" -eq 1 ] && break
+    rest=${line#*:}
+    ctrls=${rest%%:*}
+    path=${rest#*:}
+    [ -n "$path" ] || continue
+    first_ctrl=${ctrls%%,*}
+    if try_one "$mnt$path/cgroup.procs"; then MOVED=1; break; fi
+    if [ -n "$first_ctrl" ]; then
+      if try_one "$mnt/$first_ctrl$path/cgroup.procs"; then MOVED=1; break; fi
     fi
   done
 done
