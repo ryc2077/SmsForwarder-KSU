@@ -124,8 +124,19 @@ if [ "$ALIVE" -eq 0 ]; then
   adb shell "cat /proc/meminfo | head -4"
   adb shell "dmesg 2>/dev/null | grep -iE 'lowmemory|killed process|oom|app_process' | tail -20 || echo '(no LMK/OOM lines in dmesg)'"
   adb shell "logcat -d -b events 2>/dev/null | grep -i kill | tail -10 || echo '(no kill lines in logcat events)'"
+  echo "--- diagnostics: frozen daemon? cgroup + status + wchan + freezer states ---"
+  DPID=$(adb shell "ps -A | grep app_process | awk '{print \$2}'" 2>/dev/null | tr -d '\r' | head -1)
+  if [ -n "$DPID" ]; then
+    adb shell "echo '== /proc/$DPID/cgroup =='; cat /proc/$DPID/cgroup; echo '== status =='; grep -E '^(State|SigBlk|SigIgn|SigCgt):' /proc/$DPID/status; echo '== wchan =='; cat /proc/$DPID/wchan 2>/dev/null; echo; echo '== kernel stack =='; cat /proc/$DPID/stack 2>/dev/null | head -15" || true
+    adb shell "echo '== freezer states =='; for f in \$(find /dev/freezer /sys/fs/cgroup /dev/cgroup -name freezer.state 2>/dev/null); do echo \"\$f: \$(cat \$f)\"; done; echo '== cgroup2 freeze =='; for f in \$(find /dev/cg2_bpf /sys/fs/cgroup -name cgroup.freeze 2>/dev/null); do echo \"\$f: \$(cat \$f)\"; done" || true
+  else
+    echo "(no app_process pid found for freeze diagnostics)"
+  fi
   echo "--- foreground smoke run (60s) to see the startup error ---"
-  adb shell "CLASSPATH=/data/adb/modules/smsforwarder-daemon/daemon.dex timeout 60 app_process /system/bin ksu.daemon.SmsDaemon; echo SMOKE_EXIT_CODE=\$?" || true
+  # 绝不能挂住 job：第 20 轮里 app_process 在启动阶段就被冻住，timeout 60 发
+  # SIGTERM 递不到被冻住的进程上，adb shell 挂了 45 分钟直到 job 超时被取消。
+  # 所以模拟器内 timeout 加 -k（60 秒后 SIGKILL），Runner 侧再包一层 timeout 180 兜底。
+  timeout 180 adb shell "CLASSPATH=/data/adb/modules/smsforwarder-daemon/daemon.dex timeout -k 10 60 app_process /system/bin ksu.daemon.SmsDaemon; echo SMOKE_EXIT_CODE=\$?" || echo "smoke run aborted (adb shell killed after 180s)"
   echo "--- full kernel + system logs for post-mortem (uploaded as artifacts) ---"
   adb shell "dmesg" > /tmp/e2e-dmesg.log 2>/dev/null || true
   adb shell "logcat -d" > /tmp/e2e-logcat.log 2>/dev/null || true
