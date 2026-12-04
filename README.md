@@ -26,7 +26,7 @@
 - 新增 `Root 读取短信库（KSU）`开关（通用设置 → 转发短信广播下方）：短信库变化事件触发读取（800ms 防抖合并），兜底补扫间隔 15/30/60 分钟（默认 30 分钟）、Root 状态显示、“测试 Root”按钮。服务启动时先补扫一次；前台服务常驻通知保留，进程活着监听才有效。
 - 新增前台服务 `RootSmsService` + `RootUtils`（`su -c id` 检测 Root，`su -c content query` 查短信库；命令里只拼数字，短信内容不拼进 shell 命令）。
 - 去重（三层）：只处理 `_id` 大于已见最大值的行；查本 App 转发记录（Msg 表）跳过广播已转发的；本地指纹集合（最近 200 条）防重复入队。广播和 Root 两条路同时开也不会重复发。
-- 包名改为 `cn.ppps.forwarder.ksu`（可与原版共存，见下），桌面显示名改为“短信转发器 KSU”；版本号 `3.5.1-ksu-coexist-ev-daemon-fix3`、versionCode 63。
+- 包名改为 `cn.ppps.forwarder.ksu`（可与原版共存，见下），桌面显示名改为“短信转发器 KSU”；版本号 `3.5.1-ksu-coexist-ev-daemon-fix4`、versionCode 64。
 - 修复（2026-12-03）：通用设置页里“测试 Root”“安装守护进程”“卸载守护进程”三个按钮之前只设了白色文字、没设背景色，在白卡片上完全看不见（按钮实际存在、可点击，只是在截图里“守护进程：未安装”下方留了一块空白）。现已给三个按钮加上与原版按钮一致的背景色（`sb_color_unpressed=colorStart` + 白色涟漪），白字落在青色按钮上正常可见。
 
 **Root 守护进程（新增，App 被杀后仍转发）：** 常规自启 + WorkManager 防不住设置里的“强行停止”，所以加了一个独立的 Root 守护进程：一个极小的 Java 程序（`daemon/src/ksu/daemon/SmsDaemon.java`，Actions 里用 javac + d8 编成 dex），由 KSU 模块（`/data/adb/modules/smsforwarder-daemon/`，含 module.prop / service.sh / daemon.dex）在开机时拉起，以 Root 身份运行，不属于 App 进程——App 被划掉后台、甚至“强行停止”后，它仍在后台读短信库、向 Webhook 转发。触发方式与 App 内 Root 读取一样是事件驱动（inotify 监听短信库目录，WatchService 不可用时退到 30 秒轮询），启动先补扫一次；发送失败重试 3 次（间隔 0/5/15 秒），3 次都失败也不丢弃——该条不推进共享 last_id，下次扫描（新短信触发或 30 秒兜底轮询）会重发；日志写 `/data/adb/smsforwarder-ksu/daemon.log`（只记发件人、_id 和结果，不记短信正文）。
@@ -34,7 +34,7 @@
 - 去重：守护进程与 App 共用 `/data/adb/smsforwarder-ksu/last_id`，谁转过谁认领；守护进程扫描前还会等 3 秒，让还活着的 App 先认领。极少数情况下（两者同一秒扫到同一条）仍可能重复一条，无害。
 - 修复（2026-12-03）：之前守护进程是经 su 从 App 进程内拉起的，留在 App 的 cgroup 里，设置里“强行停止”按 UID 杀整个 cgroup 时会被连带杀掉（模拟器 E2E 没测出来，因为那次守护进程是经 adb shell 在 App 的组之外启动的）。现 service.sh 用 setsid 新开会话拉起，守护进程在 main() 最开头把自己移进根 cgroup（优先 /sys/fs/cgroup/cgroup.procs，v1 设备逐个控制器根目录都移），强停不再波及。
 - 修复（2026-12-04，fix2）：上面那版逃逸逻辑不完整——它只认 /sys/fs/cgroup 与 /dev/cgroup，而模拟器（挂载点在 /dev/blkio、/acct、/dev/cpuctl 等处）与 HyperOS 真机上这两处根本不存在，daemon.log 会出现 "cgroup escape failed"，强停后守护进程仍可能被连带杀掉。现 escapeAppCgroup() 改成从 /proc/mounts 发现所有 cgroup/cgroup2 挂载点，逐个把自己移进该层级的根，原有硬编码路径和 v1 逐控制器兜底保留；E2E 启动器也改成优先进 App 的含 uid_ 按组路径（如 cpuacct 的 /uid_<uid>/pid_<pid>），其它非根路径其次，根路径只做兜底（之前它先进了 /dev/blkio 的根，根本不是 App 的组）。
-- 修复（2026-12-04，fix3）：E2E 第 20 轮里守护进程在 ART 启动阶段就被冻住（ps 里 app_process 呈 __refrigerator 的 D 状态），daemon.log 还是 0 字节，自己的逃逸代码根本没机会跑；随后前景冒烟跑的 timeout 60 发 SIGTERM 递不到被冻住的进程上，adb shell 挂了 45 分钟直到 job 超时被取消。现 service.sh 在拉起守护进程之前先把本脚本自己移出 App 的 cgroup（同样从 /proc/mounts 发现挂载点），守护进程一出生就不在 App 的组里；E2E 冒烟跑改成 timeout -k 10 60 + Runner 侧 timeout 180 双层兜底，再也挂不住 job，守护进程起不来时还会打印它的 cgroup、状态、wchan 与各 freezer 的冻结状态，方便定位。
+- 修复（2026-12-04，fix4）：fix2/fix3 的逃逸逻辑有个致命 bug——“扫挂载点下面的子目录”会把守护进程写进各种子组：第 21 轮 E2E 的诊断抓到守护进程落在 freezer:/frozen（FROZEN）、cpuset:/restricted、cpu:/background、cpuacct:/uid_10087，ps 里呈 __refrigerator 的 D 状态，logcat 证实 main() 被调起后就没了下文。根因是挂载点下面的子目录根本不是层级根，而是子组（包括 /dev/freezer/frozen，写进去当场冻住）；守护进程在 main() 里第一件事就是把自己冻住，所以 daemon.log 还是 0 字节。现 escapeAppCgroup() 与 service.sh 的自逃逸都只写挂载点本身（层级根一定是挂载点，/proc/mounts 里全有），子目录扫描彻底删掉；E2E 第 21 轮冒烟跑的双层超时也已验证有效（没再挂住 job，15 分钟就失败返回）。
 - 注意：守护进程只能读到已落进系统短信库的短信，走 5G 消息（RCS）通道的仍读不到；每次构建签名随机，KSU 版自己更新仍需卸载重装（守护进程模块不受影响，但重装 App 后需重新点“安装守护进程”）。
 
 **安装（与原版共存，不用卸载原版）：**

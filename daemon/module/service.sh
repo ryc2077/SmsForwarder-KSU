@@ -21,14 +21,13 @@ mkdir -p "$STATE_DIR"
 # 就不在 App 的组里，不用等它自己跑到 main() 才逃逸。fix2 的教训：第 20
 # 轮 E2E 里守护进程在 ART 启动阶段就被冻住，daemon.log 还是 0 字节，自己
 # 的逃逸代码根本没机会跑。从 /proc/mounts 找所有 cgroup/cgroup2 挂载点，
-# 逐个把自己写进该层级的根；/sys/fs/cgroup 下的子目录就是各控制器的层级
-# 根（v1 布局），也都移一遍。开机时本脚本由 init 拉起，本来就在根组里，
+# 逐个把自己写进该层级的根。注意：只写挂载点本身，绝不能扫挂载点下面的
+# 子目录——子目录是各种子组（包括 /dev/freezer/frozen，写进去当场冻住；
+# fix2 的 Java 代码就是这么把守护进程冻住的），层级根一定是挂载点，
+# /proc/mounts 里已经全有了。开机时本脚本由 init 拉起，本来就在根组里，
 # 这步是空操作。写失败不报错、不退出。
 for mnt in $(awk '$3 ~ /^cgroup/ {print $2}' /proc/mounts 2>/dev/null) /sys/fs/cgroup /dev/cgroup; do
   echo "$$" > "$mnt/cgroup.procs" 2>/dev/null
-done
-for sub in /sys/fs/cgroup/*/ /dev/cgroup/*/; do
-  [ -d "$sub" ] && echo "$$" > "${sub}cgroup.procs" 2>/dev/null
 done
 echo "service.sh: shell pid=$$ escaped to root cgroups, launching daemon" >> "$LOG_FILE" 2>/dev/null
 

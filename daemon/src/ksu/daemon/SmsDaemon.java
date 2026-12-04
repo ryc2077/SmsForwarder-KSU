@@ -124,8 +124,14 @@ public class SmsDaemon {
      * 挂载点（模拟器在 /dev/blkio、/acct、/dev/cpuctl 等处，HyperOS 真机也是
      * 经典 v1 布局，/sys/fs/cgroup 在这些设备上根本不存在——fix1 只认
      * /sys/fs/cgroup 与 /dev/cgroup，所以逃逸失败），逐个把自己移进该层级的
-     * 根；再补硬编码路径和各挂载点下的子目录（v1 控制器根目录）做兜底。写失败
-     * 只记一行日志，绝不退出。
+     * 根；再补硬编码路径做兜底。写失败只记一行日志，绝不退出。
+     *
+     * 注意：绝不能扫挂载点下面的子目录！子目录不是层级根，而是各种子组，
+     * 包括 /dev/freezer/frozen（FROZEN）、/dev/cpuset/restricted、
+     * /dev/cpuctl/background、/acct/uid_* 等——fix2 就是这么干的，结果守护
+     * 进程在 main() 里第一件事就把自己写进 /dev/freezer/frozen 当场冻住，
+     * daemon.log 还是 0 字节（第 20、21 轮 E2E 的教训）。层级根一定是挂载点，
+     * /proc/mounts 里已经全有了，扫子目录除了这个 bug 什么都多余。
      */
     private static void escapeAppCgroup() {
         long pid = myPid();
@@ -139,19 +145,6 @@ public class SmsDaemon {
         // 2) 硬编码路径兜底（cgroup v2 统一层级常见位置）
         for (String path : new String[]{"/sys/fs/cgroup/cgroup.procs", "/dev/cgroup/cgroup.procs"}) {
             if (writePidToCgroup(path, pid)) moved++;
-        }
-        // 3) v1 逐控制器子目录兜底：已发现的挂载点 + 硬编码位置都扫一遍
-        Set<String> bases = new LinkedHashSet<String>(mounts);
-        bases.add("/sys/fs/cgroup");
-        bases.add("/dev/cgroup");
-        for (String base : bases) {
-            File[] subs = new File(base).listFiles();
-            if (subs == null) continue;
-            for (File sub : subs) {
-                if (sub.isDirectory() && writePidToCgroup(sub.getAbsolutePath() + "/cgroup.procs", pid)) {
-                    moved++;
-                }
-            }
         }
         if (moved > 0) {
             log("moved out of app cgroup (" + moved + " hierarchies) pid=" + pid);
