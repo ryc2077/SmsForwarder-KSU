@@ -2,6 +2,7 @@ package ksu.daemon;
 
 import java.io.BufferedReader;
 import java.io.File;
+import java.io.FileReader;
 import java.io.FileWriter;
 import java.io.IOException;
 import java.io.InputStreamReader;
@@ -119,24 +120,31 @@ public class SmsDaemon {
      * 强行停止是按 UID 杀整个 cgroup：守护进程虽以 root 运行，但从 App 进程内
      * （su）拉起时仍留在 App 的 cgroup 里，会被连带杀掉。把自己的 pid 写进
      * 根 cgroup 的 cgroup.procs 即可脱离（写 cgroup.procs 会移动整个线程组）。
-     * 优先写 /sys/fs/cgroup/cgroup.procs（cgroup v2 根），失败再试
-     * /dev/cgroup/cgroup.procs；这两条都不存在时（cgroup v1 设备，如 API 30
-     * 模拟器：/sys/fs/cgroup 下没有统一的 cgroup.procs，只有各控制器的
-     * 子目录），再逐个控制器根目录都移出去——强行停止按 UID 杀组用的是其中
-     * 某一个控制器，全部移出才保险。写失败只记一行日志，绝不退出。
+     * 挂载点因设备而异，不能硬编码：先从 /proc/mounts 找出所有 cgroup/cgroup2
+     * 挂载点（模拟器在 /dev/blkio、/acct、/dev/cpuctl 等处，HyperOS 真机也是
+     * 经典 v1 布局，/sys/fs/cgroup 在这些设备上根本不存在——fix1 只认
+     * /sys/fs/cgroup 与 /dev/cgroup，所以逃逸失败），逐个把自己移进该层级的
+     * 根；再补硬编码路径和各挂载点下的子目录（v1 控制器根目录）做兜底。写失败
+     * 只记一行日志，绝不退出。
      */
     private static void escapeAppCgroup() {
         long pid = myPid();
         if (pid <= 0) return;
-        String[] primary = {"/sys/fs/cgroup/cgroup.procs", "/dev/cgroup/cgroup.procs"};
-        for (String path : primary) {
-            if (writePidToCgroup(path, pid)) {
-                log("moved out of app cgroup to " + path + " pid=" + pid);
-                return;
-            }
-        }
         int moved = 0;
-        for (String base : new String[]{"/sys/fs/cgroup", "/dev/cgroup"}) {
+        // 1) 各挂载点的根：/proc/mounts 里找 cgroup/cgroup2
+        List<String> mounts = readCgroupMounts();
+        for (String mnt : mounts) {
+            if (writePidToCgroup(mnt + "/cgroup.procs", pid)) moved++;
+        }
+        // 2) 硬编码路径兜底（cgroup v2 统一层级常见位置）
+        for (String path : new String[]{"/sys/fs/cgroup/cgroup.procs", "/dev/cgroup/cgroup.procs"}) {
+            if (writePidToCgroup(path, pid)) moved++;
+        }
+        // 3) v1 逐控制器子目录兜底：已发现的挂载点 + 硬编码位置都扫一遍
+        Set<String> bases = new LinkedHashSet<String>(mounts);
+        bases.add("/sys/fs/cgroup");
+        bases.add("/dev/cgroup");
+        for (String base : bases) {
             File[] subs = new File(base).listFiles();
             if (subs == null) continue;
             for (File sub : subs) {
@@ -146,10 +154,36 @@ public class SmsDaemon {
             }
         }
         if (moved > 0) {
-            log("moved out of app cgroup (v1 controllers: " + moved + " hierarchies) pid=" + pid);
+            log("moved out of app cgroup (" + moved + " hierarchies) pid=" + pid);
         } else {
             log("cgroup escape failed (still in app cgroup, force-stop may kill daemon)");
         }
+    }
+
+    /** 从 /proc/mounts 读出所有 cgroup/cgroup2 挂载点（去重，保持出现顺序）。 */
+    private static List<String> readCgroupMounts() {
+        List<String> mounts = new ArrayList<String>();
+        BufferedReader r = null;
+        try {
+            r = new BufferedReader(new FileReader("/proc/mounts"));
+            String line;
+            while ((line = r.readLine()) != null) {
+                String[] f = line.split("\\s+");
+                if (f.length >= 3 && (f[2].equals("cgroup") || f[2].equals("cgroup2"))) {
+                    String mnt = f[1].replace("\\040", " ");
+                    if (!mounts.contains(mnt)) mounts.add(mnt);
+                }
+            }
+        } catch (Exception ignored) {
+        } finally {
+            if (r != null) {
+                try {
+                    r.close();
+                } catch (Exception ignored) {
+                }
+            }
+        }
+        return mounts;
     }
 
     private static boolean writePidToCgroup(String path, long pid) {

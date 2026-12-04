@@ -63,22 +63,40 @@ try_one() {
 # 挂载点可能是 /sys/fs/cgroup 也可能是 /dev/cgroup，甚至别的路径），
 # 再补两个常见硬编码路径兜底。
 MNTS="$(awk '$3 ~ /^cgroup/ {print $2}' /proc/mounts)"
-for mnt in $MNTS /sys/fs/cgroup /dev/cgroup; do
-  [ "$MOVED" -eq 1 ] && break
-  # /proc/<pid>/cgroup 每行格式：层级:控制器:路径
-  for line in $(cat /proc/$APP_PID/cgroup); do
-    [ "$MOVED" -eq 1 ] && break
-    rest=${line#*:}
-    ctrls=${rest%%:*}
-    path=${rest#*:}
-    [ -n "$path" ] || continue
-    first_ctrl=${ctrls%%,*}
-    if try_one "$mnt$path/cgroup.procs"; then MOVED=1; break; fi
-    if [ -n "$first_ctrl" ]; then
-      if try_one "$mnt/$first_ctrl$path/cgroup.procs"; then MOVED=1; break; fi
-    fi
+
+move_into_app_cgroup() {
+  # $1 = 优先级：0 只试含 uid_ 的按组路径（如 cpuacct 的 /uid_10130/pid_2700，
+  # 强行停止按 UID 杀组用的就是这一条）；1 试其它非根路径；2 才试根路径。
+  # 必须分轮：上一版按挂载点顺序试，/dev/blkio 的根路径 / 一写就成功停下，
+  # 但那根本不是 App 的组，复现就失真了。
+  for mnt in $MNTS /sys/fs/cgroup /dev/cgroup; do
+    [ "$MOVED" -eq 1 ] && return 0
+    # /proc/<pid>/cgroup 每行格式：层级:控制器:路径
+    for line in $(cat /proc/$APP_PID/cgroup); do
+      [ "$MOVED" -eq 1 ] && return 0
+      rest=${line#*:}
+      ctrls=${rest%%:*}
+      path=${rest#*:}
+      [ -n "$path" ] || continue
+      case "$1" in
+        0) case "$path" in *uid_*) ;; *) continue;; esac;;
+        1) [ "$path" = "/" ] && continue
+           case "$path" in *uid_*) continue;; esac;;
+        *) ;;
+      esac
+      first_ctrl=${ctrls%%,*}
+      if try_one "$mnt$path/cgroup.procs"; then MOVED=1; return 0; fi
+      if [ -n "$first_ctrl" ]; then
+        if try_one "$mnt/$first_ctrl$path/cgroup.procs"; then MOVED=1; return 0; fi
+      fi
+    done
   done
-done
+  return 1
+}
+
+move_into_app_cgroup 0
+[ "$MOVED" -eq 0 ] && move_into_app_cgroup 1
+[ "$MOVED" -eq 0 ] && move_into_app_cgroup 2
 if [ "$MOVED" -eq 0 ]; then
   echo "FAILED to move into app cgroup (no writable cgroup.procs found)"
   exit 1
